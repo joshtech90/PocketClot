@@ -1404,7 +1404,7 @@ img.avatar { object-fit: cover; background: var(--surface-2, var(--hover)); }
 /* Eigener Schliessen-Knopf statt des Browser-Kreuzes in Suchfeldern */
 input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }
 :focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: 2px; }
-input:focus-visible, textarea:focus-visible, select:focus-visible { outline: none; }
+input:not(.switch):focus-visible, textarea:focus-visible, select:focus-visible { outline: none; }
 .sr-when { font-size: var(--fs-xs); color: var(--text-muted); white-space: nowrap; margin-left: auto; padding-left: 8px; }
 .sr-empty { padding: 28px 12px; text-align: center; color: var(--text-muted); }
 
@@ -1647,7 +1647,7 @@ label.set-row { cursor: pointer; }
   .settings-nav > button { flex: 0 0 auto; }
   .settings-nav > button span { white-space: nowrap; }
   .settings-body { padding: 16px; }
-  .set-row { flex-wrap: wrap; }
+  .set-row:not(.set-row-stack) { flex-wrap: wrap; }
   .images-inner { padding: 8px 12px 32px; }
   .toast { bottom: 96px; }
 }
