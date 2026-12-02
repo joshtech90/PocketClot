@@ -798,6 +798,7 @@ function routeFromHash() {
   if (m) {
     try { cid = decodeURIComponent(m[1]); }
     catch (e) { if (!(e instanceof URIError)) throw e; }
+    if (cid === '.' || cid === '..' || /[\/\\]/.test(cid || '')) cid = null;
   }
   return { view: 'chat', cid };
 }
@@ -821,15 +822,16 @@ async function showApp() {
   await refreshChatList();
   const r = routeFromHash();
   if (r.view === 'images') { showImagesView(); return; }
-  if (r.cid && state._allCids.includes(r.cid)) openChat(r.cid, { fromHash: true });
+  if (r.cid) openChat(r.cid, { fromHash: true });
   else newChat();
 }
 
 window.addEventListener('hashchange', () => {
+  if (els.app.classList.contains('hidden')) return;
   const r = routeFromHash();
   if (r.view === 'images') { if (state.view !== 'images') showImagesView(); return; }
   if (state.view !== 'chat') showChatView();
-  if (r.cid && r.cid !== state.cid && state._allCids.includes(r.cid)) openChat(r.cid, { fromHash: true });
+  if (r.cid && (r.cid !== state.cid || state.chatLoadFailed)) openChat(r.cid, { fromHash: true });
 });
 
 function showLogin() {
@@ -1289,7 +1291,7 @@ async function openChat(cid, opts = {}) {
   state.cid = cid;
   localStorage.setItem(LS.lastCid, cid);
   if (!opts.fromHash) {
-    const wanted = '#/chat/' + cid;
+    const wanted = '#/chat/' + encodeURIComponent(cid);
     if (location.hash !== wanted) history.replaceState(null, '', wanted);
   }
   // Sofort den neuen Chat zeigen, nicht den alten stehen lassen: sonst
@@ -1311,7 +1313,7 @@ async function openChat(cid, opts = {}) {
   closeSidebar();
   const turn = chatTurns.get(cid);
   try {
-    const detail = await api('GET', '/conversations/' + cid);
+    const detail = await api('GET', '/conversations/' + encodeURIComponent(cid));
     if (loadGen !== _loadSeq || state.cid !== cid) return;   // inzwischen anderer Chat
     state.chatLoading = false;
     state.chatLoadFailed = false;
