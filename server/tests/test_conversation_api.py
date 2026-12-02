@@ -45,6 +45,18 @@ def test_message_attachments_keep_upload_order(ctx):
     assert [a["id"] for a in detail["messages"][0]["attachments"]] == wanted
 
 
+def test_delete_conversation_returns_empty_204(ctx):
+    c, h = ctx
+    cid = c.post("/conversations", headers=h, json={}).json()["id"]
+    url = f"/conversations/{cid}"
+
+    deleted = c.delete(url, headers=h)
+
+    assert deleted.status_code == 204
+    assert deleted.content == b""
+    assert c.get(url, headers=h).status_code == 404
+
+
 def test_upload_name_with_slash_stays_in_upload_dir(ctx):
     c, h = ctx
     att = _upload(c, h, "bild.png/../../etwas")

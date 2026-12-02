@@ -27,7 +27,7 @@ from fastapi import (
     status,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from sse_starlette.sse import EventSourceResponse
 
 from pocket_claude import attachments as attachments_mod
@@ -543,7 +543,7 @@ async def patch_conversation(cid: str, body: ConversationPatch, user=Depends(req
 @app.delete(
     "/conversations/{cid}",
     status_code=status.HTTP_204_NO_CONTENT,
-    response_class=JSONResponse,
+    response_class=Response,
 )
 async def delete_conversation(cid: str, user=Depends(require_user)):
     ok = await db.delete_conversation(cid, user_id=user["id"])
@@ -551,7 +551,7 @@ async def delete_conversation(cid: str, user=Depends(require_user)):
         raise HTTPException(404, "Konversation nicht gefunden.")
     from pocket_claude import wissen_export
     wissen_export.verwerfen(user["id"])
-    return JSONResponse(status_code=204, content=None)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # ---------- Messages ----------
@@ -1430,7 +1430,6 @@ async def _tts_audio_response(
             message_id, chosen_voice, chosen_rate, provider,
             len(cached.audio) // 1024, cached.media_type,
         )
-        from fastapi.responses import Response
         return Response(
             content=cached.audio,
             media_type=cached.media_type,
@@ -1698,7 +1697,7 @@ async def images_set_credentials(body: dict, user=Depends(require_user)):
 async def images_delete_credentials(user=Depends(require_user)):
     # KV-Setting auf leeren String setzen — kein extra delete-Path nötig
     await db.kv_set_many({_KV_IMAGE_API_KEY: ""}, scope=user["id"])
-    return JSONResponse(status_code=204, content=None)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # ---------- Voice-Input (Groq Whisper Large v3 Turbo) ----------
@@ -1764,7 +1763,7 @@ async def voice_set_credentials(body: dict, user=Depends(require_user)):
 @app.delete("/voice/credentials", status_code=status.HTTP_204_NO_CONTENT)
 async def voice_delete_credentials(user=Depends(require_user)):
     await db.kv_set_many({_KV_VOICE_GROQ_API_KEY: ""}, scope=user["id"])
-    return JSONResponse(status_code=204, content=None)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @app.put("/voice/lang-config")
@@ -1877,7 +1876,7 @@ async def voice_delete_cached_prompt(locale: str, user=Depends(require_user)):
                                     if cache else ""},
             scope=user["id"],
         )
-    return JSONResponse(status_code=204, content=None)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @app.post("/voice/transcribe")
@@ -2407,7 +2406,6 @@ async def get_avatar(
         data = await asyncio.to_thread(path.read_bytes)
     except OSError:
         raise HTTPException(404, "Kein Profilbild.")
-    from fastapi.responses import Response
     return Response(
         content=data,
         media_type=_avatar_mime(data) or "application/octet-stream",
@@ -2499,7 +2497,7 @@ async def auth_logout(user=Depends(require_user)):
     bearer = user.get("__bearer__")
     if bearer:
         await db.delete_session(bearer)
-    return JSONResponse(status_code=204, content=None)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @app.post("/auth/change-password")
@@ -2559,7 +2557,7 @@ async def auth_list_sessions(user=Depends(require_user)):
 async def auth_logout_all(user=Depends(require_user)):
     """Aus allen Sessions ausloggen (inkl. der aktuellen)."""
     await db.delete_sessions_for_user(user["id"])
-    return JSONResponse(status_code=204, content=None)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # ---------- Claude auth mode (Pro/Max | direct API | Bedrock) ----------
@@ -2912,13 +2910,13 @@ async def update_gem(gem_id: str, body: GemUpsertRequest, user=Depends(require_u
 @app.delete(
     "/me/gems/{gem_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    response_class=JSONResponse,
+    response_class=Response,
 )
 async def delete_gem(gem_id: str, user=Depends(require_user)):
     ok = await db.delete_gem(gem_id, user["id"])
     if not ok:
         raise HTTPException(404, "Gem nicht gefunden oder nicht löschbar.")
-    return JSONResponse(status_code=204, content=None)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @app.get("/me/gems/{gem_id}/files", response_model=list[GemFileDto])
@@ -2955,14 +2953,14 @@ async def upload_gem_file(
 @app.delete(
     "/me/gems/{gem_id}/files/{aid}",
     status_code=status.HTTP_204_NO_CONTENT,
-    response_class=JSONResponse,
+    response_class=Response,
 )
 async def delete_gem_file(gem_id: str, aid: str, user=Depends(require_user)):
     row = await db.get_gem(gem_id, user_id=user["id"])
     if not row or bool(row.get("is_builtin", 0)):
         raise HTTPException(404, "Gem nicht gefunden oder nicht editierbar.")
     await db.remove_gem_file(gem_id, aid)
-    return JSONResponse(status_code=204, content=None)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # ---------- Token usage ----------
@@ -3103,7 +3101,7 @@ async def delete_user_endpoint(user_id: str, user=Depends(require_admin)):
         raise HTTPException(400, "Cannot delete the last admin user.")
     await db.delete_user(user_id)
     _remove_avatar(user_id)
-    return JSONResponse(status_code=204, content=None)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # ---------- Settings Export / Import (Per-User) ----------
@@ -3269,7 +3267,6 @@ async def export_backup(password: str | None = None, user=Depends(require_user))
     if scope_user_id:
         safe = "".join(c for c in user["name"] if c.isalnum() or c in "-_")[:20]
         base = base.replace("pocket-claude-backup", f"pocket-claude-{safe}")
-    from fastapi.responses import Response
     return Response(
         content=data,
         media_type="application/zip",
