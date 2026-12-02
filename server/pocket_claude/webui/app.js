@@ -563,6 +563,9 @@ $('login-form').addEventListener('submit', async (ev) => {
       throw new Error('HTTP ' + resp.status + ': ' + txt.slice(0, 200));
     }
     const data = await resp.json();
+    if (state.serverUrl && url !== state.serverUrl && routeFromHash().cid) {
+      history.replaceState(null, '', location.pathname + location.search);
+    }
     state.serverUrl = url;
     state.token = data.token;
     state.me = data.user;
@@ -862,6 +865,7 @@ function showChatView() {
 }
 function showImagesView() {
   closeChatSearch();
+  _newChatSeq++;
   state.view = 'images';
   els.main.classList.add('images-mode');
   els.chatView.classList.add('hidden');
@@ -1300,6 +1304,11 @@ async function fullTextSearch(q) {
 // =========================================================
 async function openChat(cid, opts = {}) {
   if (state.view !== 'chat') showChatView();
+  _newChatSeq++;
+  if (!opts.fromHash) {
+    const wanted = '#/chat/' + encodeURIComponent(cid);
+    if (location.hash !== wanted) history.replaceState(null, '', wanted);
+  }
   if (state.cid === cid && !opts.reload && !state.chatLoadFailed) {
     closeSidebar();
     return;
@@ -1309,10 +1318,6 @@ async function openChat(cid, opts = {}) {
   closeChatSearch();
   state.cid = cid;
   localStorage.setItem(LS.lastCid, cid);
-  if (!opts.fromHash) {
-    const wanted = '#/chat/' + encodeURIComponent(cid);
-    if (location.hash !== wanted) history.replaceState(null, '', wanted);
-  }
   // Sofort den neuen Chat zeigen, nicht den alten stehen lassen: sonst
   // landet eine Eingabe waehrend des Ladens im neuen Chat, waehrend man noch
   // den alten liest, und ein gesperrter Chat waere kurz ohne Sperre.
