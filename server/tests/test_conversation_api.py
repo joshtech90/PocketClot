@@ -54,6 +54,20 @@ def test_upload_name_with_slash_stays_in_upload_dir(ctx):
     assert os.path.isfile(path)
 
 
+def test_download_returns_404_when_attachment_file_is_missing(ctx):
+    c, h = ctx
+    aid = _upload(c, h, "notiz.txt")["id"]
+    url = f"/attachments/{aid}"
+    assert c.get(url, headers=h).content == b"hallo"
+
+    row = asyncio.run(db.get_attachment(aid))
+    os.unlink(row["path"])
+
+    response = c.get(url, headers=h)
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Attachment nicht gefunden."
+
+
 def test_patch_rejects_unknown_model_without_writing(ctx):
     c, h = ctx
     cid = c.post("/conversations", headers=h, json={}).json()["id"]

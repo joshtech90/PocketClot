@@ -5,10 +5,12 @@ import asyncio
 import json
 import logging
 import mimetypes
+import stat
 import time as _time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
+from pathlib import Path
 from typing import AsyncIterator
 
 from fastapi import (
@@ -1146,10 +1148,18 @@ async def download_attachment(
     att = await db.get_attachment(aid, user_id=user["id"])
     if not att:
         raise HTTPException(404, "Attachment nicht gefunden.")
+    path = Path(att["path"])
+    try:
+        file_stat = await asyncio.to_thread(path.stat)
+    except (FileNotFoundError, NotADirectoryError):
+        raise HTTPException(404, "Attachment nicht gefunden.") from None
+    if not stat.S_ISREG(file_stat.st_mode):
+        raise HTTPException(404, "Attachment nicht gefunden.")
     return FileResponse(
-        att["path"],
+        path,
         media_type=att["mime_type"],
         filename=att["filename"],
+        stat_result=file_stat,
     )
 
 
