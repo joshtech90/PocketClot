@@ -2,6 +2,7 @@ package de.smartzone.pocketclaude.ui.chat
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -84,6 +85,14 @@ class SpeechChunkerTest {
         val chunks = stream("$paragraph\n\n$paragraph\n\n**Quellen**\n$sources", step = 5)
         assertEquals(1, chunks.count { "Quelle" in it })
         assert(chunks.last().contains("**Quellen**") && chunks.last().endsWith("/8)"))
+    }
+
+    @Test
+    fun sourcesBlockWithNonBreakingSpaceStaysInOnePiece() {
+        val sources = "1. [Erste Quelle](https://example.com/1)\n2. [Zweite Quelle](https://example.com/2)"
+        val heading = "**Quellen**\u00a0"
+        val chunks = stream("Kurze Antwort.\n\n$heading\n$sources", step = 3)
+        assertTrue(chunks.last().contains("$heading\n$sources"))
     }
 
     @Test
