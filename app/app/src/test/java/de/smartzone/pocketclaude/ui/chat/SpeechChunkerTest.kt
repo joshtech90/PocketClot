@@ -85,4 +85,11 @@ class SpeechChunkerTest {
         assertEquals(1, chunks.count { "Quelle" in it })
         assert(chunks.last().contains("**Quellen**") && chunks.last().endsWith("/8)"))
     }
+
+    @Test
+    fun boldSourcesAsPartOfASentenceDoesNotDelaySpeech() {
+        val firstSentence = "**Quellen** sind besonders bei wissenschaftlichen Arbeiten wichtig. "
+        val chunks = stream(firstSentence + paragraph + "\n\n" + paragraph)
+        assertEquals(firstSentence, chunks.first())
+    }
 }

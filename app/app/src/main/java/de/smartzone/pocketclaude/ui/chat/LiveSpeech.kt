@@ -55,7 +55,7 @@ internal object SpeechChunker {
         return if (first) firstCut(head, from) else nextParagraphCut(head, from)
     }
 
-    private val SOURCES_BLOCK = Regex("""(?:^|\n)[ \t]*\*\*Quellen\*\*""")
+    private val SOURCES_BLOCK = Regex("""(?:^|\n)[ \t]*\*\*Quellen\*\*(?=[ \t]*(?:\r?\n|$))""")
 
     private fun firstCut(text: String, from: Int): Int {
         var i = from
