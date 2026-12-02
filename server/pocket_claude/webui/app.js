@@ -820,6 +820,7 @@ async function showApp() {
   api('GET', '/tts/status').then((s) => { state.ttsProvider = s.provider || null; }).catch(() => {});
   if (window.PocketGems) window.PocketGems.load();
   await refreshChatList();
+  if (!state.token) return;
   const r = routeFromHash();
   if (r.view === 'images') { showImagesView(); return; }
   if (r.cid) openChat(r.cid, { fromHash: true });
@@ -837,9 +838,16 @@ window.addEventListener('hashchange', () => {
 function showLogin() {
   for (const turn of chatTurns.values()) turn.controller.abort();
   chatTurns.clear();
+  els.app.classList.add('hidden');
+  if (state.token) {
+    // Nach einer ungueltigen Sitzung darf kein Chat-Zustand ins neue Konto mit.
+    if (localStorage.getItem(LS.token) === state.token) localStorage.removeItem(LS.token);
+    state.token = '';
+    location.reload();
+    return;
+  }
   $('login-url').value = state.serverUrl || location.origin;
   els.login.classList.remove('hidden');
-  els.app.classList.add('hidden');
 }
 
 function showChatView() {
@@ -1341,7 +1349,10 @@ async function openChat(cid, opts = {}) {
     state.chatLoading = false;
     // Ohne Details kein Senden in diesen Chat; ein erneuter Klick laedt neu.
     state.chatLoadFailed = true;
-    if (e instanceof ApiError && e.status === 404) { newChat(); return; }
+    if (e instanceof ApiError && e.status === 404) {
+      if (state.view === 'chat') newChat();
+      return;
+    }
     toast(t('toast_load_chat_failed', apiErrorText(e)), { error: true });
   }
 }
@@ -1390,7 +1401,7 @@ async function newChat(opts = {}) {
   const mine = ++_newChatSeq;
   try {
     const c = await api('POST', '/conversations', opts.gemId ? { gem_id: opts.gemId } : {});
-    if (mine !== _newChatSeq || startGen !== _loadSeq) return;
+    if (mine !== _newChatSeq || startGen !== _loadSeq || state.view !== 'chat') return;
     _loadSeq++;
     state.chatLoading = false;
     state.chatLoadFailed = false;
