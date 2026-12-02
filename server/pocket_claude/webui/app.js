@@ -1156,7 +1156,11 @@ function openSearch() {
   renderSearch('');
   setTimeout(() => els.searchInput.focus(), 20);
 }
-function closeSearch() { els.searchModal.classList.add('hidden'); }
+function closeSearch() {
+  clearTimeout(searchTimer);
+  searchSeq++;
+  els.searchModal.classList.add('hidden');
+}
 $('search-close').addEventListener('click', closeSearch);
 els.searchModal.addEventListener('mousedown', (e) => { if (e.target === els.searchModal) closeSearch(); });
 els.searchInput.addEventListener('input', () => {
@@ -1272,7 +1276,14 @@ async function fullTextSearch(q) {
     }
     if (!box.querySelector('.kbd-focus')) box.querySelector('.sr-item')?.classList.add('kbd-focus');
   } catch (e) {
-    if (seq === searchSeq) toast(t('toast_search_failed', apiErrorText(e)), { error: true });
+    if (seq !== searchSeq) return;
+    const box = els.searchResults;
+    box.querySelector('#sr-pending')?.remove();
+    const error = document.createElement('div');
+    error.className = 'sr-empty';
+    error.setAttribute('role', 'status');
+    error.textContent = t('toast_search_failed', apiErrorText(e));
+    box.appendChild(error);
   }
 }
 
