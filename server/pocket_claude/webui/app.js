@@ -794,7 +794,12 @@ document.addEventListener('visibilitychange', async () => {
 function routeFromHash() {
   if (/^#\/images\b/.test(location.hash)) return { view: 'images' };
   const m = location.hash.match(/^#\/chat\/([^/?]+)/);
-  return { view: 'chat', cid: m ? decodeURIComponent(m[1]) : null };
+  let cid = null;
+  if (m) {
+    try { cid = decodeURIComponent(m[1]); }
+    catch (e) { if (!(e instanceof URIError)) throw e; }
+  }
+  return { view: 'chat', cid };
 }
 
 async function showApp() {
