@@ -1001,14 +1001,10 @@ async def send_message(cid: str, body: SendMessageRequest, request: Request,
                 "PC_SSE: event_gen EXCEPTION cid=%s deltas=%d last=%s exc=%s\n%s",
                 cid, delta_count, last_event, _sse_exc, _tb.format_exc(),
             )
-            # Try to surface an error to the client if connection is still open
-            try:
-                yield {"event": "error", "data": json.dumps({
-                    "message": f"Stream interrupted: {type(_sse_exc).__name__}: {_sse_exc}",
-                })}
-            except BaseException:  # noqa: BLE001
-                pass
-            raise
+            yield {"event": "error", "data": json.dumps({
+                "message": f"Stream interrupted: {type(_sse_exc).__name__}: {_sse_exc}",
+            })}
+            return
         finally:
             # Wenn der Stream vor `done` abbrach, läuft der Titel-Task evtl. noch.
             # Weiterlaufen lassen (er setzt den Titel in der DB), aber eine evtl.
