@@ -1288,7 +1288,7 @@ async function fullTextSearch(q) {
     const box = els.searchResults;
     box.querySelector('#sr-pending')?.remove();
     const error = document.createElement('div');
-    error.className = 'sr-empty';
+    error.className = 'sr-empty error';
     error.setAttribute('role', 'status');
     error.textContent = t('toast_search_failed', apiErrorText(e));
     box.appendChild(error);

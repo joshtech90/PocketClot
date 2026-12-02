@@ -1410,6 +1410,7 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; a
 input:not(.switch, [type="radio"]):focus-visible, textarea:focus-visible, select:focus-visible { outline: none; }
 .sr-when { font-size: var(--fs-xs); color: var(--text-muted); white-space: nowrap; margin-left: auto; padding-left: 8px; }
 .sr-empty { padding: 28px 12px; text-align: center; color: var(--text-muted); overflow-wrap: anywhere; }
+.sr-empty.error { color: var(--danger); }
 
 /* Einstellungen: Rubriken links, Inhalt rechts */
 .settings-card {
