@@ -13,6 +13,7 @@ os.environ.setdefault("DATA_DIR", _TMP_DATA_DIR)
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from sse_starlette.sse import AppStatus  # noqa: E402
 
 from pocket_claude import db, server  # noqa: E402
 from pocket_claude.config import settings  # noqa: E402
@@ -128,3 +129,34 @@ def test_fable_is_hidden_but_existing_chat_keeps_its_model(ctx, monkeypatch):
     cid = c.post("/conversations", headers=h, json={}).json()["id"]
     assert c.patch(f"/conversations/{cid}", headers=h, json={"chat_model": "fable"}).status_code == 200
     assert c.get(f"/conversations/{cid}", headers=h).json()["chat_model"] == "fable"
+
+
+def test_unexpected_stream_error_ends_cleanly_and_allows_next_turn(ctx, monkeypatch):
+    # sse-starlette bindet das globale Shutdown-Event an den Loop des Clients.
+    # Andere API-Tests laufen in einem eigenen Loop.
+    monkeypatch.setattr(AppStatus, "should_exit_event", None)
+    c, h = ctx
+    cid = c.post("/conversations", headers=h, json={"title": "Streamtest"}).json()["id"]
+
+    async def stream(cid, user_msg_id, **kwargs):
+        messages = await db.list_messages(cid)
+        if messages[-1]["content"] == "Erster Versuch":
+            raise RuntimeError("Simulierter Streamfehler")
+        assistant_id = await db.add_message(cid, role="assistant", content="Antwort", tokens=2)
+        yield {"type": "delta", "text": "Antwort"}
+        yield {"type": "done", "assistant_message_id": assistant_id}
+
+    monkeypatch.setattr(server.claude_engine, "stream_reply", stream)
+    url = f"/conversations/{cid}/messages"
+    failed = c.post(url, headers=h, json={"content": "Erster Versuch"})
+    assert failed.status_code == 200
+    assert "event: user_saved" in failed.text
+    assert "event: error" in failed.text
+    assert "Simulierter Streamfehler" in failed.text
+    assert "event: done" not in failed.text
+
+    retried = c.post(url, headers=h, json={"content": "Zweiter Versuch"})
+    assert retried.status_code == 200
+    assert "event: done" in retried.text
+    messages = c.get(f"/conversations/{cid}", headers=h).json()["messages"]
+    assert [m["content"] for m in messages] == ["Erster Versuch", "Zweiter Versuch", "Antwort"]

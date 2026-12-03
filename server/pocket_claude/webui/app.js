@@ -563,6 +563,9 @@ $('login-form').addEventListener('submit', async (ev) => {
       throw new Error('HTTP ' + resp.status + ': ' + txt.slice(0, 200));
     }
     const data = await resp.json();
+    if (state.serverUrl && url !== state.serverUrl && routeFromHash().cid) {
+      history.replaceState(null, '', location.pathname + location.search);
+    }
     state.serverUrl = url;
     state.token = data.token;
     state.me = data.user;
@@ -798,6 +801,7 @@ function routeFromHash() {
   if (m) {
     try { cid = decodeURIComponent(m[1]); }
     catch (e) { if (!(e instanceof URIError)) throw e; }
+    if (cid === '.' || cid === '..' || /[\/\\]/.test(cid || '')) cid = null;
   }
   return { view: 'chat', cid };
 }
@@ -819,25 +823,34 @@ async function showApp() {
   api('GET', '/tts/status').then((s) => { state.ttsProvider = s.provider || null; }).catch(() => {});
   if (window.PocketGems) window.PocketGems.load();
   await refreshChatList();
+  if (!state.token) return;
   const r = routeFromHash();
   if (r.view === 'images') { showImagesView(); return; }
-  if (r.cid && state._allCids.includes(r.cid)) openChat(r.cid, { fromHash: true });
+  if (r.cid) openChat(r.cid, { fromHash: true });
   else newChat();
 }
 
 window.addEventListener('hashchange', () => {
+  if (els.app.classList.contains('hidden')) return;
   const r = routeFromHash();
   if (r.view === 'images') { if (state.view !== 'images') showImagesView(); return; }
   if (state.view !== 'chat') showChatView();
-  if (r.cid && r.cid !== state.cid && state._allCids.includes(r.cid)) openChat(r.cid, { fromHash: true });
+  if (r.cid && (r.cid !== state.cid || state.chatLoadFailed)) openChat(r.cid, { fromHash: true });
 });
 
 function showLogin() {
   for (const turn of chatTurns.values()) turn.controller.abort();
   chatTurns.clear();
+  els.app.classList.add('hidden');
+  if (state.token) {
+    // Nach einer ungueltigen Sitzung darf kein Chat-Zustand ins neue Konto mit.
+    if (localStorage.getItem(LS.token) === state.token) localStorage.removeItem(LS.token);
+    state.token = '';
+    location.reload();
+    return;
+  }
   $('login-url').value = state.serverUrl || location.origin;
   els.login.classList.remove('hidden');
-  els.app.classList.add('hidden');
 }
 
 function showChatView() {
@@ -852,6 +865,7 @@ function showChatView() {
 }
 function showImagesView() {
   closeChatSearch();
+  _newChatSeq++;
   state.view = 'images';
   els.main.classList.add('images-mode');
   els.chatView.classList.add('hidden');
@@ -1154,7 +1168,11 @@ function openSearch() {
   renderSearch('');
   setTimeout(() => els.searchInput.focus(), 20);
 }
-function closeSearch() { els.searchModal.classList.add('hidden'); }
+function closeSearch() {
+  clearTimeout(searchTimer);
+  searchSeq++;
+  els.searchModal.classList.add('hidden');
+}
 $('search-close').addEventListener('click', closeSearch);
 els.searchModal.addEventListener('mousedown', (e) => { if (e.target === els.searchModal) closeSearch(); });
 els.searchInput.addEventListener('input', () => {
@@ -1270,7 +1288,14 @@ async function fullTextSearch(q) {
     }
     if (!box.querySelector('.kbd-focus')) box.querySelector('.sr-item')?.classList.add('kbd-focus');
   } catch (e) {
-    if (seq === searchSeq) toast(t('toast_search_failed', apiErrorText(e)), { error: true });
+    if (seq !== searchSeq) return;
+    const box = els.searchResults;
+    box.querySelector('#sr-pending')?.remove();
+    const error = document.createElement('div');
+    error.className = 'sr-empty error';
+    error.setAttribute('role', 'status');
+    error.textContent = t('toast_search_failed', apiErrorText(e));
+    box.appendChild(error);
   }
 }
 
@@ -1279,6 +1304,11 @@ async function fullTextSearch(q) {
 // =========================================================
 async function openChat(cid, opts = {}) {
   if (state.view !== 'chat') showChatView();
+  _newChatSeq++;
+  if (!opts.fromHash) {
+    const wanted = '#/chat/' + encodeURIComponent(cid);
+    if (location.hash !== wanted) history.replaceState(null, '', wanted);
+  }
   if (state.cid === cid && !opts.reload && !state.chatLoadFailed) {
     closeSidebar();
     return;
@@ -1288,10 +1318,6 @@ async function openChat(cid, opts = {}) {
   closeChatSearch();
   state.cid = cid;
   localStorage.setItem(LS.lastCid, cid);
-  if (!opts.fromHash) {
-    const wanted = '#/chat/' + cid;
-    if (location.hash !== wanted) history.replaceState(null, '', wanted);
-  }
   // Sofort den neuen Chat zeigen, nicht den alten stehen lassen: sonst
   // landet eine Eingabe waehrend des Ladens im neuen Chat, waehrend man noch
   // den alten liest, und ein gesperrter Chat waere kurz ohne Sperre.
@@ -1311,7 +1337,7 @@ async function openChat(cid, opts = {}) {
   closeSidebar();
   const turn = chatTurns.get(cid);
   try {
-    const detail = await api('GET', '/conversations/' + cid);
+    const detail = await api('GET', '/conversations/' + encodeURIComponent(cid));
     if (loadGen !== _loadSeq || state.cid !== cid) return;   // inzwischen anderer Chat
     state.chatLoading = false;
     state.chatLoadFailed = false;
@@ -1328,7 +1354,10 @@ async function openChat(cid, opts = {}) {
     state.chatLoading = false;
     // Ohne Details kein Senden in diesen Chat; ein erneuter Klick laedt neu.
     state.chatLoadFailed = true;
-    if (e instanceof ApiError && e.status === 404) { newChat(); return; }
+    if (e instanceof ApiError && e.status === 404) {
+      if (state.view === 'chat') newChat();
+      return;
+    }
     toast(t('toast_load_chat_failed', apiErrorText(e)), { error: true });
   }
 }
@@ -1377,7 +1406,7 @@ async function newChat(opts = {}) {
   const mine = ++_newChatSeq;
   try {
     const c = await api('POST', '/conversations', opts.gemId ? { gem_id: opts.gemId } : {});
-    if (mine !== _newChatSeq || startGen !== _loadSeq) return;
+    if (mine !== _newChatSeq || startGen !== _loadSeq || state.view !== 'chat') return;
     _loadSeq++;
     state.chatLoading = false;
     state.chatLoadFailed = false;
