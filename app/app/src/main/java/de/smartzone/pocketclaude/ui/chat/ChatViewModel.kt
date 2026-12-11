@@ -183,6 +183,11 @@ class ChatViewModel(
     private val _transcriptToInsert = MutableSharedFlow<Transcript>(extraBufferCapacity = 4)
     val transcriptToInsert: SharedFlow<Transcript> = _transcriptToInsert.asSharedFlow()
 
+    /** Einmal-Event: Antwort fertig, waehrend die App vorne ist. Der
+     *  ChatScreen tippt dann leicht an, wie die ChatGPT-App. */
+    private val _answerDone = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val answerDone: SharedFlow<Unit> = _answerDone.asSharedFlow()
+
     /** Nummer der zuletzt hier gestarteten Aufnahme, siehe VoiceRecorder.session. */
     private var recordingSession = -1L
     /** Einmal bestaetigt, dass ein Groq-Key da ist. Ein fehlender Key wird
@@ -819,8 +824,11 @@ class ChatViewModel(
                 }
                 // Foreground-Service stoppen
                 runCatching { StreamingService.stop(appContext) }
-                // App im Hintergrund? → Notification posten
+                // App im Hintergrund? → Notification posten, sonst antippen
                 postResultNotificationIfBackground(finalText)
+                if ((appContext.applicationContext as? PocketClaudeApp)?.isInForeground == true) {
+                    _answerDone.tryEmit(Unit)
+                }
                 // Auto-Speak: per-Chat-Override (falls gesetzt) hat Vorrang,
                 // sonst globaler ttsAutoSpeak. Im Auto-Modus IMMER vorlesen —
                 // ohne TTS-Schritt wäre der Loop nutzlos.

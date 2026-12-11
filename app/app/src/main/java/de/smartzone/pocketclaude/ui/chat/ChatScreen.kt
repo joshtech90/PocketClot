@@ -4,6 +4,7 @@ import androidx.lifecycle.withResumed
 import androidx.compose.ui.res.pluralStringResource
 import de.smartzone.pocketclaude.data.MessageDto
 import android.net.Uri
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -90,6 +91,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -408,6 +410,10 @@ fun ChatScreen(
             // den Mic-Start.
         }
         vm.setAutoMode(true)
+    }
+    val view = LocalView.current
+    LaunchedEffect(Unit) {
+        vm.answerDone.collect { view.performHapticFeedback(HapticFeedbackConstants.CONFIRM) }
     }
     // Transkript aus dem VM ins Input-Feld einfügen (nur im manuellen Modus —
     // im Auto-Modus geht der Text direkt zu send(), nicht über input).
