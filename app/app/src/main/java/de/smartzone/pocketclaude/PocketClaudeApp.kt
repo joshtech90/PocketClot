@@ -22,8 +22,8 @@ class PocketClaudeApp : Application() {
     /** Chat, den der Nutzer gerade wirklich sieht (ChatScreen vorne, entsperrt). */
     @Volatile var visibleChat: String? = null
 
-    /** Chats mit laufender Antwort; der Streaming-Dienst endet mit der letzten. */
-    val streamingChats: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** Laufende Antwort je Chat; der Streaming-Dienst endet mit der letzten. */
+    val streamJobs = kotlinx.coroutines.flow.MutableStateFlow<Map<String, kotlinx.coroutines.Job>>(emptyMap())
 
     /** Antworten laufen hier, nicht im ViewModel: ein Chatwechsel bricht sie nicht ab. */
     val streamScope = kotlinx.coroutines.CoroutineScope(

@@ -41,6 +41,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -203,15 +205,26 @@ class ChatViewModel(
         loadSkills()
         loadAutoSpeakOverride()
         startVoiceGuard()
-        reloadWhenFinishedElsewhere()
+        followStreamElsewhere()
     }
 
-    /** Wieder geoeffneter Chat, dessen Antwort noch im alten ViewModel lief:
-     *  ist sie fertig, vom Server nachladen. */
-    private fun reloadWhenFinishedElsewhere() = viewModelScope.launch {
+    /** Wieder geoeffneter Chat, dessen Antwort noch im ViewModel des
+     *  verlassenen Chats laeuft: so lange als laufend zeigen (kein zweites
+     *  Senden, Stopp wirkt), danach vom Server nachladen. */
+    private fun followStreamElsewhere() = viewModelScope.launch {
         val app = appContext.applicationContext as PocketClaudeApp
-        app.answerFinished.collect { done ->
-            if (done == cid && streamJob?.isActive != true) refresh()
+        var elsewhere = false
+        app.streamJobs.map { cid in it }.distinctUntilChanged().collect { running ->
+            if (streamJob?.isActive == true) return@collect
+            if (running) {
+                elsewhere = true
+                _state.update { it.copy(isStreaming = true) }
+            } else if (elsewhere) {
+                // Fertig, abgebrochen oder gestoppt: Stand des Servers zeigen.
+                elsewhere = false
+                _state.update { it.copy(isStreaming = false) }
+                refresh()
+            }
         }
     }
 
@@ -681,7 +694,9 @@ class ChatViewModel(
         // Foreground-Service starten — hält den Prozess am Leben, falls der
         // User die App in den Hintergrund schiebt, während Claude streamt.
         runCatching {
-            StreamingService.start(appContext, _state.value.title.ifBlank { null }, cid)
+            // Gesperrter Chat: kein Titel in der laufenden Meldung.
+            val title = if (_state.value.locked) null else _state.value.title.ifBlank { null }
+            StreamingService.start(appContext, title, cid)
         }
 
         suppressTurnSpeech = false
@@ -747,15 +762,17 @@ class ChatViewModel(
             }
         }
         // Ein Dienst fuer alle laufenden Antworten: er endet mit der letzten.
-        app.streamingChats.add(cid)
-        streamJob?.invokeOnCompletion {
-            app.streamingChats.remove(cid)
-            if (app.streamingChats.isEmpty()) runCatching { StreamingService.stop(appContext) }
+        val job = streamJob ?: return
+        app.streamJobs.update { it + (cid to job) }
+        job.invokeOnCompletion {
+            app.streamJobs.update { jobs -> if (jobs[cid] === job) jobs - cid else jobs }
+            if (app.streamJobs.value.isEmpty()) runCatching { StreamingService.stop(appContext) }
         }
     }
 
     fun stop() {
-        streamJob?.cancel()
+        // Auch eine Antwort, die noch im ViewModel eines verlassenen Chats laeuft.
+        (streamJob ?: (appContext.applicationContext as PocketClaudeApp).streamJobs.value[cid])?.cancel()
         streamJob = null
         liveSpeaker.end()
         finalizeStreaming()
@@ -884,15 +901,19 @@ class ChatViewModel(
 
     /** Postet die "Antwort fertig"-Notification. */
     private fun postResultNotification(replyText: String) {
-        // Gesperrter Chat: weder Titel noch Antwort in der Meldung.
-        val locked = _state.value.locked
-        runCatching {
-            NotificationHelper.showResultNotification(
-                context = appContext,
-                conversationTitle = if (locked) "" else _state.value.title,
-                conversationId = cid,
-                snippet = if (locked) "" else replyText,
-            )
+        val app = appContext.applicationContext as PocketClaudeApp
+        app.streamScope.launch {
+            // Sperrstatus frisch vom Server (er kann sich waehrend der Antwort
+            // geaendert haben); im Zweifel gesperrt: weder Titel noch Antwort.
+            val locked = runCatching { repo.detail(cid).locked }.getOrDefault(true)
+            runCatching {
+                NotificationHelper.showResultNotification(
+                    context = appContext,
+                    conversationTitle = if (locked) "" else _state.value.title,
+                    conversationId = cid,
+                    snippet = if (locked) "" else replyText,
+                )
+            }
         }
     }
 
