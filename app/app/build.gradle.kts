@@ -35,8 +35,8 @@ android {
     if (project.hasProperty("legacyAppId")) applicationId = "de.smartzone.pocketclaude"
         minSdk = 31
         targetSdk = 35
-        versionCode = 19
-        versionName = "0.6.8"
+        versionCode = 20
+        versionName = "0.6.9"
 
         vectorDrawables { useSupportLibrary = true }
     }

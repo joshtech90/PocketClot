@@ -18,7 +18,8 @@ import de.smartzone.pocketclaude.R
  *    Macht keinen Sound, kein Vibrieren — es ist nur ein Status-Anker, der den App-Prozess
  *    am Leben hält, wenn der User die App in den Hintergrund schiebt.
  *  - `result`   (default importance): die "Antwort fertig"-Notification, sobald Claude
- *    geantwortet hat und die App im Hintergrund ist. Macht einen Ton + Heads-Up.
+ *    geantwortet hat und der Chat nicht zu sehen ist (App im Hintergrund oder anderer
+ *    Chat). Ton und Vibration stellt der Nutzer in den Android-Einstellungen ein.
  *
  * Beim ersten Aufruf von [ensureChannels] werden die Channels (idempotent) im System
  * registriert. PocketClaudeApp.onCreate() ruft das einmal auf.
@@ -86,7 +87,7 @@ object NotificationHelper {
     }
 
     /**
-     * Notification, die nach dem Stream-Ende erscheint, **wenn die App im Hintergrund ist**.
+     * Notification, die nach dem Stream-Ende erscheint, **wenn der Chat nicht zu sehen ist**.
      * Klick darauf öffnet die App auf dem entsprechenden Chat.
      */
     fun showResultNotification(

@@ -19,6 +19,15 @@ class PocketClaudeApp : Application() {
     @Volatile var isInForeground: Boolean = false
         private set
 
+    /** Chat, den der Nutzer gerade wirklich sieht (ChatScreen vorne, entsperrt). */
+    @Volatile var visibleChat: String? = null
+
+    /** Chats mit laufender Antwort; die Navigation laesst sie im Stapel. */
+    val streamingChats: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /** Fertige Antwort: sichtbarer Chat wird angetippt, sonst kommt eine Meldung. */
+    fun isChatVisible(cid: String): Boolean = isInForeground && visibleChat == cid
+
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(applicationContext)

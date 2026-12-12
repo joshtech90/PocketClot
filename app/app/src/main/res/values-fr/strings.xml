@@ -824,4 +824,7 @@
     <string name="voice_groq_hint_get_key">Clé gratuite</string>
     <string name="voice_groq_hint_settings">Ouvrir les réglages</string>
     <string name="voice_speed_default">Vitesse par défaut</string>
+    <string name="settings_section_reply_sound">Son de réponse</string>
+    <string name="settings_subtitle_reply_sound">Son et vibration quand une réponse est prête dans un autre chat ou en arrière-plan</string>
+    <string name="settings_reply_sound_button">Choisir le son</string>
 </resources>

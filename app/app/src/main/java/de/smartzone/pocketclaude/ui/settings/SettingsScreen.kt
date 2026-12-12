@@ -281,6 +281,26 @@ fun SettingsScreen(
                 ChatLockSection(vm = vm, settings = settings)
             }
 
+            // Ton und Vibration fuer fertige Antworten stellt Android ein:
+            // jeder Ton des Handys, ohne eigene Auswahl in der App.
+            ExpandableSection(
+                title = stringResource(de.smartzone.pocketclaude.R.string.settings_section_reply_sound),
+                subtitle = stringResource(de.smartzone.pocketclaude.R.string.settings_subtitle_reply_sound),
+                initiallyExpanded = false,
+            ) {
+                val context = LocalContext.current
+                FilledTonalButton(onClick = {
+                    context.startActivity(
+                        android.content.Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                            .putExtra(
+                                android.provider.Settings.EXTRA_CHANNEL_ID,
+                                de.smartzone.pocketclaude.service.NotificationHelper.CHANNEL_RESULT,
+                            ),
+                    )
+                }) { Text(stringResource(de.smartzone.pocketclaude.R.string.settings_reply_sound_button)) }
+            }
+
             ExpandableSection(
                 title = stringResource(de.smartzone.pocketclaude.R.string.settings_section_vorlesen),
                 subtitle = stringResource(de.smartzone.pocketclaude.R.string.settings_subtitle_vorlesen),

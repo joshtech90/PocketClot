@@ -183,8 +183,8 @@ class ChatViewModel(
     private val _transcriptToInsert = MutableSharedFlow<Transcript>(extraBufferCapacity = 4)
     val transcriptToInsert: SharedFlow<Transcript> = _transcriptToInsert.asSharedFlow()
 
-    /** Einmal-Event: Antwort fertig. Der ChatScreen tippt dann leicht an,
-     *  wie die ChatGPT-App; ohne offenen ChatScreen verfaellt es. */
+    /** Einmal-Event: Antwort fertig im sichtbaren Chat. Der ChatScreen tippt
+     *  dann leicht an, wie die ChatGPT-App. */
     private val _answerDone = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val answerDone: SharedFlow<Unit> = _answerDone.asSharedFlow()
 
@@ -739,6 +739,12 @@ class ChatViewModel(
                 refresh()
             }
         }
+        // Solange die Antwort laeuft, darf ein Chatwechsel diesen Chat nicht
+        // aus dem Stapel nehmen (PocketNav.openChat), sonst bricht sie ab.
+        (appContext.applicationContext as? PocketClaudeApp)?.let { app ->
+            app.streamingChats.add(cid)
+            streamJob?.invokeOnCompletion { app.streamingChats.remove(cid) }
+        }
     }
 
     fun stop() {
@@ -824,10 +830,13 @@ class ChatViewModel(
                 }
                 // Foreground-Service stoppen
                 runCatching { StreamingService.stop(appContext) }
-                // App im Hintergrund? → Notification posten
-                postResultNotificationIfBackground(finalText)
-                // Ob der Chat zu sehen ist, entscheidet der ChatScreen.
-                _answerDone.tryEmit(Unit)
+                // Chat zu sehen? Leicht antippen. Sonst (App im Hintergrund
+                // oder anderer Chat bzw. Bildschirm) Meldung mit Ton.
+                if ((appContext.applicationContext as? PocketClaudeApp)?.isChatVisible(cid) == true) {
+                    _answerDone.tryEmit(Unit)
+                } else {
+                    postResultNotification(finalText)
+                }
                 // Auto-Speak: per-Chat-Override (falls gesetzt) hat Vorrang,
                 // sonst globaler ttsAutoSpeak. Im Auto-Modus IMMER vorlesen —
                 // ohne TTS-Schritt wäre der Loop nutzlos.
@@ -872,10 +881,8 @@ class ChatViewModel(
         }
     }
 
-    /** Postet die "Antwort fertig"-Notification, falls die App gerade im Hintergrund ist. */
-    private fun postResultNotificationIfBackground(replyText: String) {
-        val app = appContext.applicationContext as? PocketClaudeApp ?: return
-        if (app.isInForeground) return
+    /** Postet die "Antwort fertig"-Notification. */
+    private fun postResultNotification(replyText: String) {
         runCatching {
             NotificationHelper.showResultNotification(
                 context = appContext,

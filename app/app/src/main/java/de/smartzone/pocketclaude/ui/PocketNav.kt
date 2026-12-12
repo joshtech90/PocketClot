@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -59,6 +60,27 @@ object Routes {
     fun gemDuplicate(sourceId: String) = "gem_editor?dup=$sourceId"
 }
 
+/**
+ * Oeffnet einen Chat. Der bisherige Chat bleibt im Stapel, solange er noch
+ * antwortet: sein ViewModel haelt den Stream, ein Entfernen braeche die Antwort
+ * ab. Steht der Ziel-Chat schon im Stapel, geht es dorthin zurueck.
+ */
+private fun NavController.openChat(cid: String, app: de.smartzone.pocketclaude.PocketClaudeApp) {
+    val imStapel = currentBackStack.value.any {
+        it.destination.route == Routes.CHAT && it.arguments?.getString("cid") == cid
+    }
+    if (imStapel && popBackStack(Routes.chat(cid), inclusive = false)) return
+    val bisher = runCatching { getBackStackEntry(Routes.CHAT) }.getOrNull()?.arguments?.getString("cid")
+    navigate(Routes.chat(cid)) {
+        // launchSingleTop nur beim Ersetzen: sonst nahme der neue Chat den
+        // Platz (und Speicher) des laufenden oben im Stapel ein.
+        if (bisher == null || bisher !in app.streamingChats) {
+            popUpTo(Routes.CHAT) { inclusive = true }
+            launchSingleTop = true
+        }
+    }
+}
+
 @Composable
 fun PocketNav(
     container: AppContainer,
@@ -69,6 +91,7 @@ fun PocketNav(
     val nav = rememberNavController()
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
+    val app = context.applicationContext as de.smartzone.pocketclaude.PocketClaudeApp
 
     // Share-to-PocketClaude bei BEREITS offener App: frischen Chat anlegen und
     // dorthin navigieren. ChatScreen holt den geteilten Inhalt aus
@@ -78,10 +101,7 @@ fun PocketNav(
         if (shareNonce <= 0 || container.pendingShare == null) return@LaunchedEffect
         runCatching { container.chatRepository.create() }
             .onSuccess { fresh ->
-                nav.navigate(Routes.chat(fresh.id)) {
-                    popUpTo(Routes.CHAT) { inclusive = true }
-                    launchSingleTop = true
-                }
+                nav.openChat(fresh.id, app)
             }
     }
 
@@ -97,10 +117,7 @@ fun PocketNav(
                 val cid = container.voiceChat.createIfRequested {
                     container.chatRepository.create().id
                 } ?: return@launch
-                nav.navigate(Routes.chat(cid)) {
-                    popUpTo(Routes.CHAT) { inclusive = true }
-                    launchSingleTop = true
-                }
+                nav.openChat(cid, app)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -128,10 +145,7 @@ fun PocketNav(
         val currentCid = if (current.startsWith("chat/"))
             nav.currentBackStackEntry?.arguments?.getString("cid") else null
         if (currentCid != cid) {
-            nav.navigate(Routes.chat(cid)) {
-                popUpTo(Routes.CHAT) { inclusive = true }
-                launchSingleTop = true
-            }
+            nav.openChat(cid, app)
         }
     }
 
@@ -162,10 +176,7 @@ fun PocketNav(
             ConversationsScreen(
                 vm = vm,
                 onOpenChat = { cid ->
-                    nav.navigate(Routes.chat(cid)) {
-                        popUpTo(Routes.CHAT) { inclusive = true }
-                        launchSingleTop = true
-                    }
+                    nav.openChat(cid, app)
                 },
                 onOpenSettings = { nav.navigate(Routes.SETTINGS) },
                 onBack = { nav.popBackStack() },
@@ -193,19 +204,13 @@ fun PocketNav(
                     coroutineScope.launch {
                         runCatching { container.chatRepository.create() }
                             .onSuccess { fresh ->
-                                nav.navigate(Routes.chat(fresh.id)) {
-                                    popUpTo(Routes.CHAT) { inclusive = true }
-                                    launchSingleTop = true
-                                }
+                                nav.openChat(fresh.id, app)
                             }
                     }
                 },
                 onSwitchChat = { newCid ->
                     if (newCid != cid) {
-                        nav.navigate(Routes.chat(newCid)) {
-                            popUpTo(Routes.CHAT) { inclusive = true }
-                            launchSingleTop = true
-                        }
+                        nav.openChat(newCid, app)
                     }
                 },
                 onStartGemChat = { gemId ->
@@ -213,10 +218,7 @@ fun PocketNav(
                     coroutineScope.launch {
                         runCatching { container.chatRepository.create(gemId = gemId) }
                             .onSuccess { fresh ->
-                                nav.navigate(Routes.chat(fresh.id)) {
-                                    popUpTo(Routes.CHAT) { inclusive = true }
-                                    launchSingleTop = true
-                                }
+                                nav.openChat(fresh.id, app)
                             }
                     }
                 },

@@ -824,4 +824,7 @@
     <string name="voice_groq_hint_get_key">Gratis-Key holen</string>
     <string name="voice_groq_hint_settings">Zu den Einstellungen</string>
     <string name="voice_speed_default">Standardtempo</string>
+    <string name="settings_section_reply_sound">Antwort-Ton</string>
+    <string name="settings_subtitle_reply_sound">Ton und Vibration, wenn eine Antwort in einem anderen Chat oder im Hintergrund fertig ist</string>
+    <string name="settings_reply_sound_button">Ton auswählen</string>
 </resources>
