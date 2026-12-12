@@ -183,11 +183,6 @@ class ChatViewModel(
     private val _transcriptToInsert = MutableSharedFlow<Transcript>(extraBufferCapacity = 4)
     val transcriptToInsert: SharedFlow<Transcript> = _transcriptToInsert.asSharedFlow()
 
-    /** Einmal-Event: Antwort fertig im sichtbaren Chat. Der ChatScreen tippt
-     *  dann leicht an, wie die ChatGPT-App. */
-    private val _answerDone = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    val answerDone: SharedFlow<Unit> = _answerDone.asSharedFlow()
-
     /** Nummer der zuletzt hier gestarteten Aufnahme, siehe VoiceRecorder.session. */
     private var recordingSession = -1L
     /** Einmal bestaetigt, dass ein Groq-Key da ist. Ein fehlender Key wird
@@ -208,6 +203,16 @@ class ChatViewModel(
         loadSkills()
         loadAutoSpeakOverride()
         startVoiceGuard()
+        reloadWhenFinishedElsewhere()
+    }
+
+    /** Wieder geoeffneter Chat, dessen Antwort noch im alten ViewModel lief:
+     *  ist sie fertig, vom Server nachladen. */
+    private fun reloadWhenFinishedElsewhere() = viewModelScope.launch {
+        val app = appContext.applicationContext as PocketClaudeApp
+        app.answerFinished.collect { done ->
+            if (done == cid && streamJob?.isActive != true) refresh()
+        }
     }
 
     /** Defensive Watchdog: wenn der LLM gerade beschäftigt ist (Stream läuft
@@ -680,7 +685,10 @@ class ChatViewModel(
         }
 
         suppressTurnSpeech = false
-        streamJob = viewModelScope.launch {
+        // Im App-Scope: verlaesst man den Chat, holt er die Antwort trotzdem zu
+        // Ende (Server bricht sonst ab) und meldet sie per Benachrichtigung.
+        val app = appContext.applicationContext as PocketClaudeApp
+        streamJob = app.streamScope.launch {
             val s = settingsRepo.current()
             // Das Modell DIESES Chats gewinnt vor der globalen Wahl. Ein
             // Bestandschat bringt sein Modell vom Server mit (`chat_model`),
@@ -727,7 +735,6 @@ class ChatViewModel(
             // stehen zu lassen.
             if (_state.value.isStreaming) {
                 Log.w("PC_NET", "stream closed without done, reloading cid=$cid")
-                runCatching { StreamingService.stop(appContext) }
                 _state.update {
                     it.copy(
                         isStreaming = false,
@@ -739,11 +746,11 @@ class ChatViewModel(
                 refresh()
             }
         }
-        // Solange die Antwort laeuft, darf ein Chatwechsel diesen Chat nicht
-        // aus dem Stapel nehmen (PocketNav.openChat), sonst bricht sie ab.
-        (appContext.applicationContext as? PocketClaudeApp)?.let { app ->
-            app.streamingChats.add(cid)
-            streamJob?.invokeOnCompletion { app.streamingChats.remove(cid) }
+        // Ein Dienst fuer alle laufenden Antworten: er endet mit der letzten.
+        app.streamingChats.add(cid)
+        streamJob?.invokeOnCompletion {
+            app.streamingChats.remove(cid)
+            if (app.streamingChats.isEmpty()) runCatching { StreamingService.stop(appContext) }
         }
     }
 
@@ -751,7 +758,6 @@ class ChatViewModel(
         streamJob?.cancel()
         streamJob = null
         liveSpeaker.end()
-        runCatching { StreamingService.stop(appContext) }
         finalizeStreaming()
     }
 
@@ -828,15 +834,11 @@ class ChatViewModel(
                         lastTurnCachedWrite = ev.tokensCachedWrite,
                     )
                 }
-                // Foreground-Service stoppen
-                runCatching { StreamingService.stop(appContext) }
-                // Chat zu sehen? Leicht antippen. Sonst (App im Hintergrund
-                // oder anderer Chat bzw. Bildschirm) Meldung mit Ton.
-                if ((appContext.applicationContext as? PocketClaudeApp)?.isChatVisible(cid) == true) {
-                    _answerDone.tryEmit(Unit)
-                } else {
-                    postResultNotification(finalText)
-                }
+                // Chat zu sehen? Der ChatScreen tippt leicht an. Sonst (App im
+                // Hintergrund, anderer Chat oder Bildschirm) Meldung mit Ton.
+                val app = appContext.applicationContext as PocketClaudeApp
+                if (!app.isChatVisible(cid)) postResultNotification(finalText)
+                app.answerFinished.tryEmit(cid)
                 // Auto-Speak: per-Chat-Override (falls gesetzt) hat Vorrang,
                 // sonst globaler ttsAutoSpeak. Im Auto-Modus IMMER vorlesen —
                 // ohne TTS-Schritt wäre der Loop nutzlos.
@@ -876,19 +878,20 @@ class ChatViewModel(
                         errorMessage = ev.message,
                     )
                 }
-                runCatching { StreamingService.stop(appContext) }
             }
         }
     }
 
     /** Postet die "Antwort fertig"-Notification. */
     private fun postResultNotification(replyText: String) {
+        // Gesperrter Chat: weder Titel noch Antwort in der Meldung.
+        val locked = _state.value.locked
         runCatching {
             NotificationHelper.showResultNotification(
                 context = appContext,
-                conversationTitle = _state.value.title.ifBlank { appContext.getString(R.string.app_name) },
+                conversationTitle = if (locked) "" else _state.value.title,
                 conversationId = cid,
-                snippet = replyText,
+                snippet = if (locked) "" else replyText,
             )
         }
     }
@@ -1045,11 +1048,9 @@ class ChatViewModel(
         // schon das Diktat, bevor dieses ViewModel abgeraeumt wird.
         runCatching { voiceRecorder.cancelSession(recordingSession) }
 
-        streamJob?.cancel()
+        // Die Antwort laeuft weiter (streamScope), nur nicht mehr hoerbar.
+        liveSpeaker.end()
         audio.stop()
-        if (_state.value.isStreaming) {
-            runCatching { StreamingService.stop(appContext) }
-        }
     }
 
     // ===================== Image Generation (Gemini) =====================

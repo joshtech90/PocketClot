@@ -430,7 +430,11 @@ fun ChatScreen(
     }
     val view = LocalView.current
     LaunchedEffect(Unit) {
-        vm.answerDone.collect { view.performHapticFeedback(HapticFeedbackConstants.CONFIRM) }
+        app.answerFinished.collect { done ->
+            if (done == state.conversationId && app.isChatVisible(done)) {
+                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+            }
+        }
     }
     // Transkript aus dem VM ins Input-Feld einfügen (nur im manuellen Modus —
     // im Auto-Modus geht der Text direkt zu send(), nicht über input).
