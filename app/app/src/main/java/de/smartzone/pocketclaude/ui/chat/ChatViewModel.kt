@@ -661,6 +661,8 @@ class ChatViewModel(
             return
         }
         if (_state.value.isStreaming) return
+        // Eine gestoppte Antwort kann noch kurz auslaufen: nicht doppelt senden.
+        if (cid in (appContext.applicationContext as PocketClaudeApp).streamJobs.value) return
 
         val imageMode = _state.value.imageMode
         val attachmentIds = pending.mapNotNull { it.uploaded?.id }
@@ -694,9 +696,8 @@ class ChatViewModel(
         // Foreground-Service starten — hält den Prozess am Leben, falls der
         // User die App in den Hintergrund schiebt, während Claude streamt.
         runCatching {
-            // Gesperrter Chat: kein Titel in der laufenden Meldung.
-            val title = if (_state.value.locked) null else _state.value.title.ifBlank { null }
-            StreamingService.start(appContext, title, cid)
+            // Ohne Titel: der Chat koennte waehrend der Antwort gesperrt werden.
+            StreamingService.start(appContext, null, cid)
         }
 
         suppressTurnSpeech = false
@@ -905,7 +906,8 @@ class ChatViewModel(
         app.streamScope.launch {
             // Sperrstatus frisch vom Server (er kann sich waehrend der Antwort
             // geaendert haben); im Zweifel gesperrt: weder Titel noch Antwort.
-            val locked = runCatching { repo.detail(cid).locked }.getOrDefault(true)
+            val locked = _state.value.locked ||
+                runCatching { repo.detail(cid).locked }.getOrDefault(true)
             runCatching {
                 NotificationHelper.showResultNotification(
                     context = appContext,
