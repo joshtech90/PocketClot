@@ -183,8 +183,8 @@ class ChatViewModel(
     private val _transcriptToInsert = MutableSharedFlow<Transcript>(extraBufferCapacity = 4)
     val transcriptToInsert: SharedFlow<Transcript> = _transcriptToInsert.asSharedFlow()
 
-    /** Einmal-Event: Antwort fertig, waehrend die App vorne ist. Der
-     *  ChatScreen tippt dann leicht an, wie die ChatGPT-App. */
+    /** Einmal-Event: Antwort fertig. Der ChatScreen tippt dann leicht an,
+     *  wie die ChatGPT-App; ohne offenen ChatScreen verfaellt es. */
     private val _answerDone = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val answerDone: SharedFlow<Unit> = _answerDone.asSharedFlow()
 
@@ -824,11 +824,10 @@ class ChatViewModel(
                 }
                 // Foreground-Service stoppen
                 runCatching { StreamingService.stop(appContext) }
-                // App im Hintergrund? → Notification posten, sonst antippen
+                // App im Hintergrund? → Notification posten
                 postResultNotificationIfBackground(finalText)
-                if ((appContext.applicationContext as? PocketClaudeApp)?.isInForeground == true) {
-                    _answerDone.tryEmit(Unit)
-                }
+                // Ob der Chat zu sehen ist, entscheidet der ChatScreen.
+                _answerDone.tryEmit(Unit)
                 // Auto-Speak: per-Chat-Override (falls gesetzt) hat Vorrang,
                 // sonst globaler ttsAutoSpeak. Im Auto-Modus IMMER vorlesen —
                 // ohne TTS-Schritt wäre der Loop nutzlos.

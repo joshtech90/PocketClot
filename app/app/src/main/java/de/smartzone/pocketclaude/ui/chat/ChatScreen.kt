@@ -81,6 +81,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -411,9 +412,15 @@ fun ChatScreen(
         }
         vm.setAutoMode(true)
     }
+    // Antwort fertig: leicht antippen, nur wenn dieser Chat wirklich zu sehen
+    // ist (Bildschirm vorne, nicht hinter der PIN-Sperre).
     val view = LocalView.current
+    val chatVisible by rememberUpdatedState(!state.locked || state.conversationId in unlockedChats)
     LaunchedEffect(Unit) {
-        vm.answerDone.collect { view.performHapticFeedback(HapticFeedbackConstants.CONFIRM) }
+        vm.answerDone.collect {
+            val resumed = lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+            if (resumed && chatVisible) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        }
     }
     // Transkript aus dem VM ins Input-Feld einfügen (nur im manuellen Modus —
     // im Auto-Modus geht der Text direkt zu send(), nicht über input).
