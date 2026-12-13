@@ -61,6 +61,7 @@ import de.smartzone.pocketclaude.ui.conversations.highlightSnippet
 import de.smartzone.pocketclaude.ui.theme.PocketIconSize
 import de.smartzone.pocketclaude.ui.theme.PocketIcons
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 
 /**
  * Seitenleiste nach dem Vorbild der ChatGPT-App (Joscha 19.10.2026, am Handy
@@ -69,8 +70,8 @@ import kotlinx.coroutines.delay
  * Eintraege mit Symbol, dann Gems, Angeheftet und Letzte, die Chats als reine
  * Textzeilen ohne Symbol. Unten schweben "Neuer Chat" und die Einstellungen.
  *
- * Die Suche filtert sofort nach Titeln und fragt nach kurzer Pause zusaetzlich
- * die Volltextsuche des Servers (gleiche Treffer wie unter "Alle Gespraeche").
+ * Die Suche filtert sofort nach Titeln und fragt ab zwei Zeichen nach kurzer
+ * Pause zusaetzlich die Volltextsuche des Servers.
  */
 @Composable
 internal fun ChatDrawerContent(
@@ -120,7 +121,7 @@ internal fun ChatDrawerContent(
     }
     LaunchedEffect(query) {
         val q = query.trim()
-        if (q.isEmpty()) {
+        if (q.codePointCount(0, q.length) < 2) {
             hits = "" to emptyList()
             searching = false
             return@LaunchedEffect
@@ -135,6 +136,7 @@ internal fun ChatDrawerContent(
             android.util.Log.w("PC_NET", "drawer search failed: ${e.message}")
             emptyList()
         }
+        ensureActive()
         hits = q to found
         searching = false
     }

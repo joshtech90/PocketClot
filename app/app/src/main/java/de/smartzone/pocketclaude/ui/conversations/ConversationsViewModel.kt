@@ -8,12 +8,12 @@ import de.smartzone.pocketclaude.data.AppSettings
 import de.smartzone.pocketclaude.data.ChatRepository
 import de.smartzone.pocketclaude.data.ConversationDto
 import de.smartzone.pocketclaude.data.SettingsRepository
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 sealed interface ConversationsState {
@@ -29,7 +29,7 @@ data class SearchState(
     val hits: List<de.smartzone.pocketclaude.data.SearchHitDto> = emptyList(),
     val error: String? = null,
 ) {
-    val active: Boolean get() = query.isNotBlank()
+    val active: Boolean get() = query.trim().let { it.codePointCount(0, it.length) >= 2 }
 }
 
 class ConversationsViewModel(
@@ -152,21 +152,23 @@ class ConversationsViewModel(
     suspend fun verifyChatLockPin(pin: String) = chatRepo.verifyChatLockPin(pin)
 
     fun setSearchQuery(q: String) {
-        _search.update { it.copy(query = q, error = null) }
         searchJob?.cancel()
-        if (q.isBlank()) {
-            _search.update { it.copy(hits = emptyList(), isSearching = false) }
-            return
-        }
+        val term = q.trim()
+        val canSearch = term.codePointCount(0, term.length) >= 2
+        _search.value = SearchState(query = q, isSearching = canSearch)
+        if (!canSearch) return
+
         searchJob = viewModelScope.launch {
             kotlinx.coroutines.delay(250)  // Debounce
-            _search.update { it.copy(isSearching = true) }
-            runCatching { chatRepo.search(q) }
-                // Abgebrochen, weil schon weitergetippt wurde: kein Fehler fuer
-                // die neue Suche, einfach aufhoeren.
-                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
-                .onSuccess { resp -> _search.update { it.copy(isSearching = false, hits = resp.hits) } }
-                .onFailure { e -> _search.update { it.copy(isSearching = false, error = e.message ?: "Suche fehlgeschlagen") } }
+            val result = try {
+                SearchState(query = q, hits = chatRepo.search(term).hits)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                SearchState(query = q, error = e.message ?: "Suche fehlgeschlagen")
+            }
+            ensureActive()
+            _search.value = result
         }
     }
 
