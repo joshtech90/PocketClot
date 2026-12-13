@@ -1,6 +1,6 @@
 {
-  "_hinweis": "EINZIGE Stelle, die festlegt, welche Modell-Generation aktuell ist. Programme nennen nur Familien (opus, sonnet, fable, haiku, gemini-flash, luna, sol) oder die Kurznamen unten, nie eine Versionsnummer. Neue Generation: hier eintragen, `ki-modelle anwenden` (Pools + Kopien), `ki-modelle pruefen`. Doku: docs/KI_MODELLE.md",
-  "stand": "2026-12-06",
+  "_hinweis": "EINZIGE Stelle, die festlegt, welche Modell-Generation aktuell ist. Programme nennen nur Familien (opus, sonnet, fable, haiku, gemini-flash, luna, astra, sol) oder die Kurznamen unten, nie eine Versionsnummer. Neue Generation: hier eintragen, `ki-modelle anwenden` (Pools + Kopien), `ki-modelle pruefen`. Doku: docs/KI_MODELLE.md",
+  "stand": "2026-12-13",
   "familien": {
     "opus": {
       "anbieter": "claude",
@@ -92,6 +92,15 @@
       "pool_alias": "gpt-luna",
       "abgeloest": [
         "gpt-5.6-luna"
+      ]
+    },
+    "astra": {
+      "anbieter": "codex",
+      "id": "gpt-6.3-astra",
+      "name": "GPT-6.3 Astra",
+      "abgeloest": [
+        "gpt-6.2-astra",
+        "gpt-6-astra"
       ]
     },
     "sol": {
