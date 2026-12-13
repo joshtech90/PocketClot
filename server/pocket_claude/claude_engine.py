@@ -454,7 +454,6 @@ async def generate_conversation_title(
         # SSE-title-Event auslösen (Caller schickt es nur bei Rückgabe != None).
         log.info("PC_TITLE: cid=%s auto-title verworfen (manueller Rename gewann)", cid)
         return None
-    log.info("PC_TITLE: cid=%s title=%r", cid, title)
     return title
 
 
@@ -1040,7 +1039,6 @@ async def stream_reply(
                     elif delta_type == "thinking_delta":
                         thinking_text = delta.get("thinking", "")
                         if thinking_text:
-                            log.debug("thinking_delta: %r", thinking_text[:80])
                             yield {"type": "thinking_delta", "text": thinking_text}
                     # signature_delta etc. → ignoriert
                 elif etype_inner == "content_block_start":

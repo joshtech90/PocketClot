@@ -160,3 +160,78 @@ def test_unexpected_stream_error_ends_cleanly_and_allows_next_turn(ctx, monkeypa
     assert "event: done" in retried.text
     messages = c.get(f"/conversations/{cid}", headers=h).json()["messages"]
     assert [m["content"] for m in messages] == ["Erster Versuch", "Zweiter Versuch", "Antwort"]
+
+
+@pytest.mark.parametrize("generated", ["SyntheticTitle", ""])
+def test_titles_stay_out_of_logs(ctx, monkeypatch, caplog, generated):
+    from unittest.mock import AsyncMock
+
+    c, h = ctx
+    cid = c.post("/conversations", headers=h, json={"title": "Neuer Chat"}).json()["id"]
+    marker = "SyntheticPrompt"
+    monkeypatch.setattr(server.claude_engine, "_cheap_title_model", AsyncMock(return_value="fake"))
+    monkeypatch.setattr(server.claude_engine, "oneshot_text", AsyncMock(return_value=generated))
+
+    async def stream(*args, **kwargs):
+        yield {"type": "done"}
+
+    monkeypatch.setattr(server.claude_engine, "stream_reply", stream)
+    caplog.set_level("DEBUG")
+    response = c.post(f"/conversations/{cid}/messages", headers=h, json={"content": marker})
+    assert "event: title" in response.text and (generated or marker) in response.text
+    assert marker not in caplog.text and "SyntheticTitle" not in caplog.text
+
+
+def test_waiting_turn_reads_model_and_session_after_preceding_stream(ctx, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    c, h = ctx
+    cid = c.post("/conversations", headers=h, json={"title": "Test"}).json()["id"]
+    url = f"/conversations/{cid}"
+    monkeypatch.setattr(server.claude_engine, "is_allowed_model", lambda key: key in ("a", "b"))
+    assert c.patch(url, headers=h, json={"chat_model": "a"}).status_code == 200
+    started, waiting = Event(), Event()
+    release = asyncio.Event()
+    calls = []
+    real_lock = server._conv_lock
+
+    def observed_lock(key):
+        lock = real_lock(key)
+        if lock.locked():
+            waiting.set()
+        return lock
+
+    async def stream(chat_id, msg_id, **kwargs):
+        calls.append((kwargs["default_model"], kwargs["replay_history"]))
+        if len(calls) == 1:
+            started.set()
+            await asyncio.wait_for(release.wait(), 5)
+            await db.set_claude_session_id(chat_id, "fake-b")
+        yield {"type": "done"}
+
+    monkeypatch.setattr(server, "_conv_lock", observed_lock)
+    monkeypatch.setattr(server.claude_engine, "stream_reply", stream)
+
+    def send(model):
+        return c.post(url + "/messages", headers=h, json={"content": "test", "model": model})
+
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(send, "b")
+        assert started.wait(5)
+        assert c.delete(url, headers=h).status_code == 409
+        assert c.post(url + "/rewind", headers=h, json={"message_id": 1}).status_code == 409
+        assert c.patch(url, headers=h, json={"chat_model": "a"}).status_code == 409
+        assert c.patch(url, headers=h, json={"title": "Changed"}).status_code == 200
+        waiting.clear()
+        second = pool.submit(send, "a")
+        try:
+            assert waiting.wait(5)
+            assert calls == [("b", False)]
+        finally:
+            c.portal.call(release.set)
+        for response in (first.result(), second.result()):
+            assert "event: done" in response.text
+    assert calls == [("b", False), ("a", True)]
+    conv = asyncio.run(db.get_conversation(cid))
+    assert conv["chat_model"] == "a" and conv["claude_session_id"] is None

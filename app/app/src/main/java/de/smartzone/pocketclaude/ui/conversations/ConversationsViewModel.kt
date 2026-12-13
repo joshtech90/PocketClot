@@ -94,17 +94,24 @@ class ConversationsViewModel(
             .onFailure { _state.value = ConversationsState.Error(it.message ?: "Fehler") }
     }
 
-    fun delete(id: String) = viewModelScope.launch {
-        runCatching { chatRepo.delete(id) }
-        clearLastChatIfMatches(setOf(id))
-        refresh()
-    }
+    fun delete(id: String) = deleteMany(listOf(id))
 
-    /** Mehrere Chats hintereinander löschen (Bulk-Delete aus dem Selection-Modus). */
+    /** Ein belegter Chat bleibt erhalten, auch als zuletzt geoeffneter Chat. */
     fun deleteMany(ids: Collection<String>) = viewModelScope.launch {
-        ids.forEach { runCatching { chatRepo.delete(it) } }
-        clearLastChatIfMatches(ids.toSet())
-        refresh()
+        val deleted = mutableSetOf<String>()
+        var failure: String? = null
+        for (id in ids) {
+            try {
+                chatRepo.delete(id)
+                deleted.add(id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failure = e.message ?: e::class.java.simpleName
+            }
+        }
+        clearLastChatIfMatches(deleted)
+        if (failure == null) refresh() else _state.value = ConversationsState.Error(failure)
     }
 
     /** Wenn der gerade-zuletzt-offene Chat gelöscht wurde, lastChatCid resetten,

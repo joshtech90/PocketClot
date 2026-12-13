@@ -445,9 +445,7 @@ fun ChatScreen(
             // sonst ginge er stumm verloren. Dann bleibt der Text im Feld.
             val now = vm.state.value
             if (transcript.sendNow && !now.isStreaming && now.pending.none { it.uploading }) {
-                val text = input
-                input = ""
-                vm.send(text)
+                if (vm.send(input)) input = ""
             }
         }
     }
@@ -963,9 +961,7 @@ fun ChatScreen(
                     pending = state.pending,
                     onRemovePending = { vm.removePending(it.uri) },
                     onSend = {
-                        val text = input
-                        input = ""
-                        vm.send(text)
+                        if (vm.send(input)) input = ""
                     },
                     imageMode = state.imageMode,
                     onImageModeChange = { vm.setImageMode(it) },

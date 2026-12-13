@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from weakref import WeakValueDictionary
 import json
 import logging
 import mimetypes
@@ -86,6 +87,9 @@ from pocket_claude.models import (
     UsageStatsDto,
 )
 
+# DEBUG dieser Bibliotheken enthaelt SQL-Parameter bzw. ganze Chat-Ereignisse.
+for _logger_name in ("aiosqlite", "sse_starlette.sse"):
+    logging.getLogger(_logger_name).setLevel(logging.INFO)
 log = logging.getLogger("pocket_claude")
 logging.basicConfig(
     level=settings.log_level.upper(),
@@ -394,9 +398,50 @@ async def _model_key_is_known(model_key: str) -> bool:
     return claude_engine.is_allowed_model(key)
 
 
+# Pro Konversation darf immer nur EIN Turn laufen. Ohne das koennen zwei
+# Requests (Doppeltipp, Retry, zweites Geraet) denselben Ausgangszustand lesen
+# und danach Modell, Session, Nachrichten und Token-Stand gegenseitig
+# ueberschreiben. Der Lock ist prozesslokal, was reicht: der Server laeuft als
+# EIN uvicorn-Prozess.
+_CONV_LOCKS: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+
+def _conv_lock(cid: str) -> asyncio.Lock:
+    lock = _CONV_LOCKS.get(cid)
+    if lock is None:
+        lock = asyncio.Lock()
+        _CONV_LOCKS[cid] = lock
+    return lock
+
+
+async def _chat_writer(cid: str, user=Depends(require_user)):
+    # FastAPI >= 0.118 behaelt die Abhaengigkeit bis zum Ende der SSE-Antwort.
+    # Auch Validierungsfehler und Verbindungsabbrueche geben die Sperre frei.
+    async with _conv_lock(cid):
+        yield user
+
+
+@asynccontextmanager
+async def _idle_chat(cid: str, user):
+    # Keine spaete Aenderung nach einem Client-Timeout. Nur eine weitere
+    # Nachricht darf sich hinter einem laufenden Stream einreihen.
+    lock = _conv_lock(cid)
+    if lock.locked():
+        if not await db.get_conversation(cid, user_id=user["id"]):
+            raise HTTPException(404, "Konversation nicht gefunden.")
+        raise HTTPException(409, "Antwort laeuft noch. Bitte danach erneut versuchen.")
+    async with lock:
+        yield
+
+
+async def _idle_writer(cid: str, user=Depends(require_user)):
+    async with _idle_chat(cid, user):
+        yield user
+
+
 @app.post("/conversations/{cid}/rewind", response_model=RewindResponse)
 async def rewind_conversation(
-    cid: str, body: RewindRequest, user=Depends(require_user),
+    cid: str, body: RewindRequest, user=Depends(_idle_writer),
 ) -> RewindResponse:
     """Springt im Chat zu einer frueheren Antwort zurueck.
 
@@ -427,31 +472,26 @@ async def rewind_conversation(
             raise HTTPException(400, f"Unbekanntes Modell: {candidate!r}")
         new_model = candidate
 
-    lock = _conv_lock(cid)
-    async with lock:
-        msgs = await db.list_messages(cid)
-        target = next((m for m in msgs if m["id"] == body.message_id), None)
-        if target is None:
-            raise HTTPException(404, "Diese Nachricht gehoert nicht zu diesem Chat.")
-        # Zurueckgesprungen wird auf eine Antwort, nicht auf eine eigene Frage:
-        # sonst endet der Verlauf mit einer unbeantworteten Nachricht, und der
-        # naechste Turn faengt mit zwei Nutzer-Nachrichten hintereinander an.
-        if target["role"] != "assistant":
-            raise HTTPException(
-                400, "Es kann nur auf eine Antwort zurueckgesprungen werden.",
-            )
-
-        is_last = bool(msgs) and msgs[-1]["id"] == body.message_id
-        if is_last and body.chat_model is None:
-            # Nichts zu verwerfen und kein Modellwechsel: dann war der Aufruf
-            # gegenstandslos, und wir fassen die Session nicht ohne Not an.
-            return RewindResponse(removed=0, chat_model=conv.get("chat_model"))
-
-        removed = await db.truncate_after(cid, body.message_id)
-        if body.chat_model is not None:
-            await db.set_chat_model(cid, new_model or "", user_id=user["id"])
-        await db.set_claude_session_id(cid, None)
-
+    msgs = await db.list_messages(cid)
+    target = next((m for m in msgs if m["id"] == body.message_id), None)
+    if target is None:
+        raise HTTPException(404, "Diese Nachricht gehoert nicht zu diesem Chat.")
+    # Zurueckgesprungen wird auf eine Antwort, nicht auf eine eigene Frage:
+    # sonst endet der Verlauf mit einer unbeantworteten Nachricht, und der
+    # naechste Turn faengt mit zwei Nutzer-Nachrichten hintereinander an.
+    if target["role"] != "assistant":
+        raise HTTPException(
+            400, "Es kann nur auf eine Antwort zurueckgesprungen werden.",
+        )
+    is_last = bool(msgs) and msgs[-1]["id"] == body.message_id
+    if is_last and body.chat_model is None:
+        # Nichts zu verwerfen und kein Modellwechsel: dann war der Aufruf
+        # gegenstandslos, und wir fassen die Session nicht ohne Not an.
+        return RewindResponse(removed=0, chat_model=conv.get("chat_model"))
+    removed = await db.truncate_after(cid, body.message_id)
+    if body.chat_model is not None:
+        await db.set_chat_model(cid, new_model or "", user_id=user["id"])
+    await db.set_claude_session_id(cid, None)
     log.info("PC_SESSION: cid=%s Ruecksprung auf msg=%s, %d Nachrichten "
              "verworfen, Modell=%r", cid, body.message_id, removed,
              new_model or "claude")
@@ -465,6 +505,13 @@ _CHAT_EFFORTS = {"off", *gateways.EFFORT_ORDER}
 
 @app.patch("/conversations/{cid}", response_model=ConversationOut)
 async def patch_conversation(cid: str, body: ConversationPatch, user=Depends(require_user)) -> ConversationOut:
+    if body.chat_model is None:
+        return await _apply_patch(cid, body, user)
+    async with _idle_chat(cid, user):
+        return await _apply_patch(cid, body, user)
+
+
+async def _apply_patch(cid: str, body: ConversationPatch, user) -> ConversationOut:
     conv = await db.get_conversation(cid, user_id=user["id"])
     if not conv:
         raise HTTPException(404, "Konversation nicht gefunden.")
@@ -545,7 +592,7 @@ async def patch_conversation(cid: str, body: ConversationPatch, user=Depends(req
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
 )
-async def delete_conversation(cid: str, user=Depends(require_user)):
+async def delete_conversation(cid: str, user=Depends(_idle_writer)):
     ok = await db.delete_conversation(cid, user_id=user["id"])
     if not ok:
         raise HTTPException(404, "Konversation nicht gefunden.")
@@ -651,25 +698,9 @@ async def list_chat_models(
     return ChatModelsDto(models=models, gateways=gw_status, default_key=default_key)
 
 
-# Pro Konversation darf immer nur EIN Turn laufen. Ohne das koennen zwei
-# Requests (Doppeltipp, Retry, zweites Geraet) denselben Ausgangszustand lesen
-# und danach Modell, Session, Nachrichten und Token-Stand gegenseitig
-# ueberschreiben. Der Lock ist prozesslokal, was reicht: der Server laeuft als
-# EIN uvicorn-Prozess.
-_CONV_LOCKS: dict[str, asyncio.Lock] = {}
-
-
-def _conv_lock(cid: str) -> asyncio.Lock:
-    lock = _CONV_LOCKS.get(cid)
-    if lock is None:
-        lock = asyncio.Lock()
-        _CONV_LOCKS[cid] = lock
-    return lock
-
-
 @app.post("/conversations/{cid}/messages")
 async def send_message(cid: str, body: SendMessageRequest, request: Request,
-                       user=Depends(require_user)) -> EventSourceResponse:
+                       user=Depends(_chat_writer)) -> EventSourceResponse:
     """Sendet eine User-Message und streamt die Assistant-Antwort via SSE."""
     # Gedaechtnis-Schluessel aus der App: nur durchreichen, nie speichern oder loggen
     from pocket_claude import wissen_tool
@@ -845,15 +876,7 @@ async def send_message(cid: str, body: SendMessageRequest, request: Request,
             ) if needs_title else None
         )
         log.info("PC_SSE: event_gen START cid=%s user=%s", cid, user["id"])
-        # Der Lock haelt den zweiten gleichzeitigen Turn desselben Chats auf,
-        # bis der erste durch ist. Sonst schreiben beide Modell, Session und
-        # Token-Stand durcheinander.
-        lock = _conv_lock(cid)
-        await lock.acquire()
         try:
-            # Ab hier ist der Chat exklusiv. Erst jetzt wird geschrieben, damit
-            # ein zweiter gleichzeitiger Turn nicht denselben Ausgangszustand
-            # sieht und ihn anschliessend ueberschreibt.
             if persist_model:
                 await db.set_chat_model(cid, resolved_model, user_id=user["id"])
             if drop_session:
@@ -962,7 +985,6 @@ async def send_message(cid: str, body: SendMessageRequest, request: Request,
                             auto_title = None
                     if auto_title:
                         yield {"event": "title", "data": json.dumps({"title": auto_title})}
-                        log.info("PC_SSE: yield title (early) cid=%s title=%r", cid, auto_title)
                     title_sent = True
                 if etype == "done":
                     assistant_msg_id = ev.get("assistant_message_id") or ev.get("message_id")
@@ -975,11 +997,10 @@ async def send_message(cid: str, body: SendMessageRequest, request: Request,
                                 asyncio.shield(title_task), timeout=8.0,
                             )
                         except Exception as _te:  # noqa: BLE001
-                            log.info("PC_SSE: Titel nicht rechtzeitig (%s)", _te)
+                            log.info("PC_SSE: Titel nicht rechtzeitig (%s)", type(_te).__name__)
                         if auto_title:
                             yield {"event": "title",
                                    "data": json.dumps({"title": auto_title})}
-                            log.info("PC_SSE: yield title cid=%s title=%r", cid, auto_title)
                         title_sent = True
                 yield {"event": etype, "data": json.dumps(ev)}
 
@@ -989,17 +1010,14 @@ async def send_message(cid: str, body: SendMessageRequest, request: Request,
             )
         except (asyncio.CancelledError, GeneratorExit):
             # Client weg (sse-starlette bricht ab). Hier NICHT mehr yielden:
-            # der Generator bliebe sonst am yield haengen, und `finally` mit
-            # lock.release() liefe erst, wenn der Muell eingesammelt wird.
-            # Bis dahin waere der Chat fuer den naechsten Turn gesperrt.
+            # Der Generator bliebe sonst am yield haengen.
             log.info("PC_SSE: event_gen abgebrochen cid=%s deltas=%d last=%s",
                      cid, delta_count, last_event)
             raise
         except Exception as _sse_exc:  # noqa: BLE001
-            import traceback as _tb
             log.error(
-                "PC_SSE: event_gen EXCEPTION cid=%s deltas=%d last=%s exc=%s\n%s",
-                cid, delta_count, last_event, _sse_exc, _tb.format_exc(),
+                "PC_SSE: event_gen EXCEPTION cid=%s deltas=%d last=%s type=%s",
+                cid, delta_count, last_event, type(_sse_exc).__name__,
             )
             yield {"event": "error", "data": json.dumps({
                 "message": f"Stream interrupted: {type(_sse_exc).__name__}: {_sse_exc}",
@@ -1014,7 +1032,6 @@ async def send_message(cid: str, body: SendMessageRequest, request: Request,
                 title_task.add_done_callback(
                     lambda t: t.cancelled() or t.exception()
                 )
-            lock.release()
             log.info(
                 "PC_SSE: event_gen END cid=%s deltas=%d last=%s assistant_msg_id=%s",
                 cid, delta_count, last_event, assistant_msg_id,

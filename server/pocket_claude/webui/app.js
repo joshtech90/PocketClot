@@ -591,6 +591,7 @@ async function logout() {
   localStorage.removeItem(LS.token);
   wissenVergessen();
   state.token = '';
+  clearComposers();
   state.cid = null;
   location.hash = '';
   location.reload();
@@ -839,6 +840,7 @@ window.addEventListener('hashchange', () => {
 });
 
 function showLogin() {
+  clearComposers();
   for (const turn of chatTurns.values()) turn.controller.abort();
   chatTurns.clear();
   els.app.classList.add('hidden');
@@ -1067,12 +1069,13 @@ async function deleteChat(chat) {
   if (!ok) return;
   try {
     await api('DELETE', '/conversations/' + chat.id);
+    discardComposer(chat.id);
     const turn = chatTurns.get(chat.id);
     chatTurns.delete(chat.id);
     turn?.controller.abort();
     const wasOpen = state.cid === chat.id;
     await refreshChatList();
-    if (wasOpen) newChat();
+    if (wasOpen && state.cid === chat.id) newChat();
   } catch (e) { toast(t('toast_error_prefix', apiErrorText(e)), { error: true }); }
 }
 
@@ -1342,7 +1345,6 @@ async function openChat(cid, opts = {}) {
     state.chatLoading = false;
     state.chatLoadFailed = false;
     applyDetail(detail, turn);
-    resetComposerFor(cid);
     if (state.chatLocked && !state.unlockedCids.has(cid)) renderLockGate(cid);
     else { renderMessages(); scrollToVeryBottom(); }
     loadChatSkills(cid);
@@ -1423,7 +1425,8 @@ async function newChat(opts = {}) {
     state.convEffortConfirmed = state.convEffort;
     state.skills = null;
     state.skillsIsOverride = false;
-    resetComposerFor(c.id);
+    if (composerCid === null) composerCid = c.id;
+    else resetComposerFor(c.id);
     updateTopbar();
     updateModelButton();
     renderModelMenu();
@@ -1625,7 +1628,7 @@ function selectModel(key) {
   queueSettingsPush();
   if (state.cid) {
     api('PATCH', '/conversations/' + state.cid, { chat_model: key })
-      .catch((e) => console.log('Modell am Chat nicht gespeichert:', e.message));
+      .catch((e) => toast(t('toast_error_prefix', apiErrorText(e)), { error: true }));
   }
   updateModelButton();
   renderModelMenu();
@@ -1834,6 +1837,7 @@ function renderMessages() {
     renderLockGate(state.cid);
     return;
   }
+  restoreComposer(state.cid);
   setComposerLocked(false);
   els.messages.innerHTML = '';
   const inner = document.createElement('div');
@@ -1998,7 +2002,7 @@ function updateStreaming() {
 function renderLockGate(cid) {
   // Hinter der Sperre bleibt nichts vom Inhalt stehen: keine Anhang-Vorschauen,
   // keine laufende Wiedergabe, kein Sprachgespraech.
-  resetComposerFor(cid);
+  parkComposer();
   stopAudio();
   if (window.PocketVoice) { try { window.PocketVoice.resetForChatSwitch(); } catch (_) {} }
   els.chatView.classList.remove('is-empty');
@@ -2485,7 +2489,7 @@ function addFiles(fileList, opts = {}) {
 function pumpUploads() {
   while (_uploadsRunning < MAX_PARALLEL_UPLOADS && _uploadQueue.length) {
     const item = _uploadQueue.shift();
-    if (!state.pending.includes(item)) continue;   // inzwischen entfernt
+    if (item.removed) continue;
     _uploadsRunning++;
     (async () => {
       try {
@@ -2494,7 +2498,7 @@ function pumpUploads() {
         item.uploaded = r;
       } catch (e) {
         item.error = apiErrorText(e);
-        toast(t('toast_upload_failed', item.error), { error: true });
+        if (state.pending.includes(item)) toast(t('toast_upload_failed', item.error), { error: true });
       } finally {
         item.uploading = false;
         _uploadsRunning--;
@@ -2505,6 +2509,7 @@ function pumpUploads() {
   }
 }
 function removePending(item) {
+  item.removed = true;
   state.pending = state.pending.filter((x) => x !== item);
   if (item.previewUrl && item.previewUrl.startsWith('blob:')) URL.revokeObjectURL(item.previewUrl);
   renderPending();
@@ -2539,13 +2544,61 @@ function renderPending() {
   }
   updateComposerState();
 }
-/** Beim Chatwechsel: angefangene Anhaenge und Bildmodus gehoeren zum alten Chat. */
-function resetComposerFor(_cid) {
-  for (const p of state.pending) if (p.previewUrl && p.previewUrl.startsWith('blob:')) URL.revokeObjectURL(p.previewUrl);
+// Nur im offenen Tab, nie im lokalen Speicher. Ein laufender Upload
+// aktualisiert weiterhin genau das Anhang-Objekt seines eigenen Chats.
+const composerDrafts = new Map();
+let composerCid = null;
+
+function parkComposer() {
+  if (els.input.value || state.pending.length || state.imageMode) {
+    const saved = composerDrafts.get(composerCid);
+    composerDrafts.set(composerCid, {
+      text: (saved?.text || '') + els.input.value,
+      pending: [...(saved?.pending || []), ...state.pending],
+      imageMode: saved?.imageMode || state.imageMode,
+    });
+  }
+  els.input.value = '';
   state.pending = [];
-  _uploadQueue.length = 0;
   setImageMode(false);
   renderPending();
+  autoResize();
+}
+
+function resetComposerFor(cid) {
+  if (composerCid === cid) return;
+  parkComposer();
+  composerCid = cid;
+}
+
+function restoreComposer(cid) {
+  // Erst nach dem Laden steht fest, ob der Chat gesperrt ist.
+  if (cid !== composerCid || state.chatLoading || state.chatLoadFailed ||
+      (state.chatLocked && !state.unlockedCids.has(cid))) return;
+  const draft = composerDrafts.get(cid);
+  if (!draft) return;
+  composerDrafts.delete(cid);
+  els.input.value = draft.text + els.input.value;
+  state.pending.unshift(...draft.pending);
+  setImageMode(draft.imageMode || state.imageMode);
+  renderPending();
+  autoResize();
+}
+
+function discardComposer(cid) {
+  if (composerCid === cid) parkComposer();
+  for (const item of composerDrafts.get(cid)?.pending || []) {
+    item.removed = true;
+    if (item.previewUrl?.startsWith('blob:')) URL.revokeObjectURL(item.previewUrl);
+  }
+  composerDrafts.delete(cid);
+}
+
+function clearComposers() {
+  parkComposer();
+  for (const cid of composerDrafts.keys()) discardComposer(cid);
+  composerCid = null;
+  _uploadQueue.length = 0;
 }
 
 function setImageMode(on) {
@@ -2692,7 +2745,13 @@ async function sendMessage(rawText, opts = {}) {
   // Ein noch laufender Upload ginge sonst stumm verloren.
   if (state.pending.some((p) => p.uploading)) { toast(t('chat_wait_for_uploads')); return false; }
   if (state.cid && state.chatLocked && !state.unlockedCids.has(state.cid)) return false;
-  if (!state.cid && (await newChat()) !== state.cid) return false;
+  if (!state.cid) {
+    const before = els.input.value;
+    const pending = state.pending.slice();
+    if ((await newChat()) !== state.cid ||
+        before !== els.input.value || pending.length !== state.pending.length ||
+        pending.some((p, i) => p !== state.pending[i]) || imageMode !== state.imageMode) return false;
+  }
   if (!state.cid || state.isStreaming) return false;
   closeChatSearch();
   const atts = uploaded.map((p) => ({ id: p.uploaded.id, filename: p.uploaded.filename, mime_type: p.uploaded.mime_type }));
@@ -2844,7 +2903,7 @@ async function streamReply(content, attachmentIds, imageMode, turn) {
   });
   if (!resp.ok) {
     const txt = await resp.text().catch(() => '');
-    console.log('PC_SSE: streamReply HTTP-FAIL status=%s body=%s', resp.status, txt.slice(0, 200));
+    console.log('PC_SSE: streamReply HTTP-FAIL status=%s', resp.status);
     throw new ApiError(resp.status, txt);
   }
   const reader = resp.body.getReader();
@@ -2853,7 +2912,7 @@ async function streamReply(content, attachmentIds, imageMode, turn) {
   while (true) {
     const { value, done } = await reader.read();
     if (done) {
-      if (buffer.length) console.warn('PC_SSE: streamReply UNFLUSHED-BUFFER:', buffer.slice(0, 400));
+      if (buffer.length) console.warn('PC_SSE: streamReply UNFLUSHED-BUFFER length=%d', buffer.length);
       break;
     }
     buffer += decoder.decode(value, { stream: true });

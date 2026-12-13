@@ -650,19 +650,19 @@ class ChatViewModel(
         _state.update { st -> st.copy(pending = st.pending.filter { it.uri != uri }) }
     }
 
-    fun send(content: String) {
+    fun send(content: String): Boolean {
         val text = content.trim()
         val pending = _state.value.pending
-        if (text.isEmpty() && pending.none { it.uploaded != null }) return
+        if (text.isEmpty() && pending.none { it.uploaded != null }) return false
         // Nur fertig hochgeladene Anhaenge gehen mit, danach wird die Liste
         // geleert. Ein laufender Upload ginge also stumm verloren.
         if (pending.any { it.uploading }) {
             _state.update { it.copy(errorMessage = appContext.getString(R.string.chat_wait_for_uploads)) }
-            return
+            return false
         }
-        if (_state.value.isStreaming) return
+        if (_state.value.isStreaming) return false
         // Eine gestoppte Antwort kann noch kurz auslaufen: nicht doppelt senden.
-        if (cid in (appContext.applicationContext as PocketClaudeApp).streamJobs.value) return
+        if (cid in (appContext.applicationContext as PocketClaudeApp).streamJobs.value) return false
 
         val imageMode = _state.value.imageMode
         val attachmentIds = pending.mapNotNull { it.uploaded?.id }
@@ -763,12 +763,13 @@ class ChatViewModel(
             }
         }
         // Ein Dienst fuer alle laufenden Antworten: er endet mit der letzten.
-        val job = streamJob ?: return
+        val job = streamJob ?: return false
         app.streamJobs.update { it + (cid to job) }
         job.invokeOnCompletion {
             app.streamJobs.update { jobs -> if (jobs[cid] === job) jobs - cid else jobs }
             if (app.streamJobs.value.isEmpty()) runCatching { StreamingService.stop(appContext) }
         }
+        return true
     }
 
     fun stop() {
@@ -1251,7 +1252,7 @@ class ChatViewModel(
                     // wartet dann korrekt auf das Stream-Ende statt vorher
                     // schon das nächste Recording zu starten und damit den
                     // send() durch die `if (isStreaming) return`-Wache zu killen.
-                    send(text)
+                    if (!send(text)) _transcriptToInsert.emit(Transcript(text, false))
                     _state.update { it.copy(voiceState = VoiceState.Idle) }
                 } else {
                     _state.update { it.copy(voiceState = VoiceState.Idle) }
