@@ -35,7 +35,7 @@ from pocket_claude import attachments as attachments_mod
 from pocket_claude import (
     __version__, auth_modes, backup, claude_engine, db, gateways,
     image_engine, image_tool, ki_modelle, openai_engine, system_prompts, tts, tts_cache,
-    usage, voice,
+    usage, voice, voice_pool,
 )
 from pocket_claude.auth import (
     require_admin,
@@ -925,7 +925,7 @@ async def send_message(cid: str, body: SendMessageRequest, request: Request,
                     hinweis = voice.resolve_prompt(kv=user_kv, lang=sprache)[0] if sprache else ""
                     fehler = await attachments_mod.ensure_transcripts(
                         audio_atts,
-                        api_key=(user_kv.get(_KV_VOICE_GROQ_API_KEY) or "").strip(),
+                        api_key=voice_pool.user_keys(user["id"], user_kv.get(_KV_VOICE_GROQ_API_KEY) or ""),
                         whisper_lang=sprache, bias_prompt=hinweis,
                     )
                     for f in fehler:
@@ -1734,7 +1734,7 @@ def _voice_status_payload(kv: dict) -> dict:
     prompt_text, prompt_source = voice.resolve_prompt(kv=kv, lang=preview_lang)
     return {
         "configured": bool(api_key),
-        "api_key_masked": _mask_key(api_key) if api_key else None,
+        "api_key_masked": _mask_key(api_key.split()[0]) if api_key else None,
         "model": voice.GROQ_DEFAULT_MODEL,
         "lang_mode": mode,
         "lang_override": override or None,
@@ -1762,15 +1762,13 @@ async def voice_set_credentials(body: dict, user=Depends(require_user)):
 
     Body: `{api_key: str}`. Format-Check: Groq-Keys beginnen mit `gsk_`.
     """
-    key = (body.get("api_key") or "").strip()
-    if not key:
-        raise HTTPException(400, "Leerer API-Key.")
-    if not key.startswith("gsk_"):
-        raise HTTPException(
-            400,
-            "Sieht nicht aus wie ein Groq-API-Key (sollte mit 'gsk_' beginnen).")
+    raw = body.get("api_key")
+    keys = voice_pool.split_keys(raw) if isinstance(raw, str) and len(raw) <= 8192 else []
+    if not keys or not all(k.startswith("gsk_") and k.isascii() and k.isprintable() for k in keys):
+        raise HTTPException(400, "Ungültiger Groq-API-Key.")
+    key = " ".join(keys)
     await db.kv_set_many({_KV_VOICE_GROQ_API_KEY: key}, scope=user["id"])
-    return {"ok": True, "api_key_masked": _mask_key(key)}
+    return {"ok": True, "api_key_masked": _mask_key(keys[0])}
 
 
 @app.delete("/voice/credentials", status_code=status.HTTP_204_NO_CONTENT)
@@ -1892,6 +1890,36 @@ async def voice_delete_cached_prompt(locale: str, user=Depends(require_user)):
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@app.post("/v1/audio/transcriptions", include_in_schema=False)
+async def transcribe_audio(request: Request, keys=Depends(voice_pool.authorize_audio)):
+    """Audio-only access. Authenticate before parsing or spooling the upload."""
+    async with request.form(max_files=1, max_fields=16) as form:
+        file = form.get("file")
+        model = form.get("model", voice.GROQ_DEFAULT_MODEL)
+        fmt = form.get("response_format", "json")
+        timestamps = form.getlist("timestamp_granularities[]")
+        if (not hasattr(file, "read") or model not in ("whisper-large-v3", voice.GROQ_DEFAULT_MODEL)
+                or fmt not in ("json", "verbose_json")
+                or any(t not in ("word", "segment") for t in timestamps)):
+            raise HTTPException(400, "Ungültige Audiodaten oder Optionen.")
+        audio = await file.read(24 * 1024 * 1024 + 1)
+        if len(audio) > 24 * 1024 * 1024:
+            raise HTTPException(413)
+        try:
+            result = await voice.transcribe(
+                audio_bytes=audio, filename=Path(file.filename or "audio.ogg").name,
+                content_type="application/octet-stream", api_key=" ".join(keys),
+                whisper_lang=str(form.get("language", ""))[:12],
+                bias_prompt=str(form.get("prompt", ""))[:4096], model=model,
+                response_format=fmt, temperature=str(form.get("temperature", "0"))[:8],
+                timestamps=timestamps, timeout_sec=90, allow_empty=True)
+        except voice.VoiceLimitError as exc:
+            raise HTTPException(429, str(exc), headers={"Retry-After": "60"}) from None
+        except voice.VoiceTranscribeError as exc:
+            raise HTTPException(502, str(exc)) from None
+        return result if isinstance(result, dict) else {"text": result}
+
+
 @app.post("/voice/transcribe")
 async def voice_transcribe_endpoint(
     file: UploadFile = File(...),
@@ -1932,7 +1960,7 @@ async def voice_transcribe_endpoint(
             audio_bytes=raw,
             filename=file.filename or "audio.m4a",
             content_type=file.content_type or "audio/mp4",
-            api_key=api_key,
+            api_key=voice_pool.user_keys(user["id"], api_key),
             whisper_lang=effective_lang,
             bias_prompt=bias_prompt,
         )

@@ -27,6 +27,8 @@ from typing import Final
 
 import httpx
 
+from pocket_claude import voice_pool
+
 log = logging.getLogger(__name__)
 
 GROQ_TRANSCRIBE_URL: Final = "https://api.groq.com/openai/v1/audio/transcriptions"
@@ -190,6 +192,10 @@ class VoiceTranscribeError(Exception):
     """Wrapper für Fehler beim Transkribieren — die Message landet direkt im UI."""
 
 
+class VoiceLimitError(VoiceTranscribeError):
+    """All available keys are cooling down."""
+
+
 async def transcribe(
     *,
     audio_bytes: bytes,
@@ -200,7 +206,11 @@ async def transcribe(
     bias_prompt: str,
     model: str = GROQ_DEFAULT_MODEL,
     timeout_sec: float = 60.0,
-) -> str:
+    response_format: str = "json",
+    temperature: str = "0",
+    timestamps: list[str] | None = None,
+    allow_empty: bool = False,
+) -> str | dict:
     """Schickt das Audio an Groq, liefert den Transkript-Text zurück.
 
     Anders als vorher: Sprache + Bias-Prompt sind explizit übergeben —
@@ -219,8 +229,8 @@ async def transcribe(
     }
     data = {
         "model": model,
-        "response_format": "json",
-        "temperature": "0",
+        "response_format": response_format,
+        "temperature": temperature,
     }
     # Leer heisst: Whisper erkennt die Sprache selbst. Geteilte Sprachnachrichten
     # koennen in jeder Sprache sein, ein fester Hinweis wuerde sie verbiegen.
@@ -228,55 +238,52 @@ async def transcribe(
         data["language"] = whisper_lang
     if bias_prompt:
         data["prompt"] = bias_prompt
-    headers = {"Authorization": f"Bearer {api_key}"}
-
+    if timestamps:
+        data["timestamp_granularities[]"] = timestamps
+    r = None
+    limited = False
     try:
         async with httpx.AsyncClient(timeout=timeout_sec) as cli:
-            r = await cli.post(
-                GROQ_TRANSCRIBE_URL,
-                headers=headers,
-                files=files,
-                data=data,
-            )
-    except httpx.TimeoutException as e:
-        log.warning("Groq transcribe timeout: %s", e)
-        raise VoiceTranscribeError(
-            "Groq antwortet zu langsam (>60 s). Bitte nochmal versuchen."
-        ) from e
-    except httpx.RequestError as e:
-        log.warning("Groq transcribe network error: %s", e)
-        raise VoiceTranscribeError(f"Netzwerkfehler zu Groq: {e}") from e
+            for key, digest in voice_pool.candidates(api_key):
+                r = await cli.post(GROQ_TRANSCRIBE_URL, headers={"Authorization": f"Bearer {key}"},
+                                   files=files, data=data)
+                if r.status_code not in (401, 403, 429):
+                    break
+                limited |= r.status_code == 429
+                voice_pool.pause(digest, r.headers.get("retry-after", ""))
+    except httpx.TimeoutException:
+        raise VoiceTranscribeError("Groq antwortet zu langsam. Bitte nochmal versuchen.") from None
+    except httpx.RequestError:
+        raise VoiceTranscribeError("Netzwerkfehler zu Groq.") from None
 
+    if r is None or (limited and r.status_code in (401, 403)):
+        raise VoiceLimitError("Alle Groq-Schlüssel pausieren. Bitte später nochmal.")
     if r.status_code == 401:
         raise VoiceTranscribeError(
             "Groq-API-Key ungültig oder abgelaufen. In den Einstellungen "
             "neuen Key eintragen.")
     if r.status_code == 429:
-        raise VoiceTranscribeError(
+        raise VoiceLimitError(
             "Groq-Rate-Limit erreicht (zu viele Anfragen). Kurz warten und "
             "erneut versuchen.")
     if r.status_code >= 500:
         raise VoiceTranscribeError(
             f"Groq-Serverfehler ({r.status_code}). Bitte später nochmal.")
     if r.status_code >= 400:
-        msg = f"HTTP {r.status_code}"
-        try:
-            j = r.json()
-            err = (j.get("error") or {}).get("message") or ""
-            if err:
-                msg = err
-        except Exception:  # noqa: BLE001
-            msg = (r.text or msg)[:200]
-        raise VoiceTranscribeError(f"Groq lehnt die Anfrage ab: {msg}")
+        raise VoiceTranscribeError(f"Groq lehnt die Anfrage ab (HTTP {r.status_code}).")
 
     try:
         body = r.json()
-    except Exception as e:  # noqa: BLE001
-        raise VoiceTranscribeError(
-            f"Groq-Antwort ist kein JSON: {r.text[:200]}") from e
+    except ValueError:
+        raise VoiceTranscribeError("Ungültige Groq-Antwort.") from None
+    if not isinstance(body, dict) or not isinstance(body.get("text"), str):
+        raise VoiceTranscribeError("Ungültige Groq-Antwort.")
+    if response_format == "verbose_json":
+        return {k: body[k] for k in ("text", "language", "duration", "segments", "words", "task")
+                if k in body}
 
     text = (body.get("text") or "").strip()
-    if not text:
+    if not text and not allow_empty:
         raise VoiceTranscribeError(
             "Transkript ist leer — vermutlich keine Sprache erkannt. "
             "Bitte näher ans Mikro oder lauter sprechen.")
