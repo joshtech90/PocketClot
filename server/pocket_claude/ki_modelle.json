@@ -59,11 +59,18 @@
       ],
       "aistudio_id": "gemini-3.8-flash"
     },
+    "gemini-helium": {
+      "anbieter": "gemini",
+      "id": "gemini-helium",
+      "name": "Gemini Helium",
+      "aistudio_id": "gemini-helium",
+      "abgeloest": []
+    },
     "gemini-hydrogen": {
       "anbieter": "gemini",
       "id": "gemini-4-hydrogen-xhigh",
       "name": "Gemini 4 Hydrogen",
-      "hinweis": "Erster Versuch der Gemini-Worker ueber AIStudio2API (aistudio_id), Joscha 22.11.2026; danach Flash ueber AI Studio, dann Flash im alten Pool. Im Antigravity-Pool nur ueber drcliviaheinen.",
+      "hinweis": "Weiter fuer explizite Modellwahl und bestehende Sitzungen. Im Antigravity-Pool nur ueber drcliviaheinen.",
       "abgeloest": [],
       "aistudio_id": "gemini-4-hydrogen"
     },
@@ -141,7 +148,7 @@
   },
   "wege": {
     "alias": "gemini",
-    "text": [["playground", "gemini-hydrogen"], ["playground", "gemini-flash"], ["pool", "gemini-flash"]],
+    "text": [["playground", "gemini-helium"], ["playground", "gemini-flash"], ["pool", "gemini-flash"]],
     "text-ersatz": "luna"
   },
   "pools": {
