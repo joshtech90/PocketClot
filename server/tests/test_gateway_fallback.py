@@ -12,6 +12,7 @@ import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from sse_starlette.sse import AppStatus
 
 os.environ.setdefault("SERVER_TOKEN", "x" * 40)
 os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="pc-test-data-"))
@@ -502,6 +503,8 @@ def test_tls_at_all_gateway_routes_and_two_gateway_image_routing(monkeypatch, pi
 
 
 def test_existing_chat_send_and_model_selection_endpoints(monkeypatch):
+    # The streaming shutdown event belongs to the event loop of this test.
+    monkeypatch.setattr(AppStatus, "should_exit_event", None)
     real_client = httpx.AsyncClient
     user = {"id": "usr_test", "is_admin": False}
     monkeypatch.setitem(server.app.dependency_overrides, server.require_user, lambda: user)

@@ -40,13 +40,12 @@ def load_policy() -> dict:
 
 
 def user_keys(uid: str, personal: str) -> str:
-    """Only allowlisted accounts with voice enabled inherit the server pool."""
-    if not personal.strip():
-        return ""
+    """Share with signed-in users when explicitly enabled, otherwise use the allowlist."""
     policy = load_policy()
-    if uid and uid in policy.get("users", []):
+    if uid and (policy.get("all_users") is True
+                or (personal.strip() and uid in policy.get("users", []))):
         return " ".join(dict.fromkeys(split_keys(personal) + policy["keys"]))
-    return personal
+    return personal.strip()
 
 
 # State never contains a credential. Requests all run on the server event loop.

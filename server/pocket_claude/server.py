@@ -1718,7 +1718,7 @@ async def images_delete_credentials(user=Depends(require_user)):
 _KV_VOICE_GROQ_API_KEY = voice.KV_GROQ_API_KEY
 
 
-def _voice_status_payload(kv: dict) -> dict:
+def _voice_status_payload(kv: dict, uid: str) -> dict:
     """Baut den vollen Voice-Status — Key-Status + Lang-Settings + aktueller
     effektiver Bias-Prompt. Geteilt zwischen GET /voice/config und allen PUT/
     POST-Endpoints, damit der Client immer eine konsistente Snapshot bekommt."""
@@ -1733,7 +1733,7 @@ def _voice_status_payload(kv: dict) -> dict:
     preview_lang = voice._to_whisper_code(override or "en")
     prompt_text, prompt_source = voice.resolve_prompt(kv=kv, lang=preview_lang)
     return {
-        "configured": bool(api_key),
+        "configured": bool(voice_pool.user_keys(uid, api_key)),
         "api_key_masked": _mask_key(api_key.split()[0]) if api_key else None,
         "model": voice.GROQ_DEFAULT_MODEL,
         "lang_mode": mode,
@@ -1753,7 +1753,7 @@ async def voice_config(user=Depends(require_user)):
     Bias-Prompt. Wird vom App- + WebUI-Settings-Screen + vom Mic-Button-Check
     benutzt."""
     kv = await db.kv_get_all(scope=user["id"])
-    return _voice_status_payload(kv)
+    return _voice_status_payload(kv, user["id"])
 
 
 @app.put("/voice/credentials")
@@ -1802,7 +1802,7 @@ async def voice_set_lang_config(body: dict, user=Depends(require_user)):
         scope=user["id"],
     )
     kv = await db.kv_get_all(scope=user["id"])
-    return _voice_status_payload(kv)
+    return _voice_status_payload(kv, user["id"])
 
 
 @app.post("/voice/prompt/translate")
@@ -1934,7 +1934,7 @@ async def voice_transcribe_endpoint(
     Translation-Cache).
     """
     kv = await db.kv_get_all(scope=user["id"])
-    api_key = (kv.get(_KV_VOICE_GROQ_API_KEY) or "").strip()
+    api_key = voice_pool.user_keys(user["id"], kv.get(_KV_VOICE_GROQ_API_KEY) or "")
     if not api_key:
         raise HTTPException(
             400,
@@ -1960,7 +1960,7 @@ async def voice_transcribe_endpoint(
             audio_bytes=raw,
             filename=file.filename or "audio.m4a",
             content_type=file.content_type or "audio/mp4",
-            api_key=voice_pool.user_keys(user["id"], api_key),
+            api_key=api_key,
             whisper_lang=effective_lang,
             bias_prompt=bias_prompt,
         )

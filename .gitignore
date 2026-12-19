@@ -17,6 +17,8 @@ dist/
 # Runtime state (server)
 .env
 .env.local
+.env.voice-pool
+*.key
 server/data/
 server/uploads/
 server/google_tts_credentials.json
